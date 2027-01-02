@@ -15,7 +15,7 @@ import { useMe } from '../../auth/AuthGate.js';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { CommandLine } from '../../ui/CommandLine.js';
 import { plural } from '../../ui/format.js';
-import { PROVIDER_KIND, useGitProviders } from '../../ui/git.js';
+import { PROVIDER_KIND, usableHosts, useGitProviders } from '../../ui/git.js';
 import { ErrorLine } from '../../ui/kit.js';
 import { ExpertOnly } from '../../ui/simple.js';
 import { Button, Dialog, INPUT } from '../controls.js';
@@ -29,7 +29,7 @@ export function providerLabel(g: Pick<GitProviderEntry, 'name' | 'kind'>): strin
 
 /** The providers a project can move to. Its own one too: it connects repos that were moved there after an import. */
 export function moveTargets(providers: readonly GitProviderEntry[], current: string | null | undefined) {
-  const hosts = providers.filter((g) => g.kind !== 'none');
+  const hosts = usableHosts(providers, current).filter((g) => g.kind !== 'none');
   return [...hosts.filter((g) => g.name !== current), ...hosts.filter((g) => g.name === current)];
 }
 
@@ -250,6 +250,9 @@ function staysWithoutAccess(r: ProjectGitProviderMoveRepo): boolean {
 function repoState(r: ProjectGitProviderMoveRepo, to: string): string {
   if (staysWithoutAccess(r))
     return `is on ${to}, but gets no access: you did not set its remote. If this address is right, connect it:`;
+  if (r.hosted && r.credential_removed) {
+    return `is on ${to}; its access replaces the repo's own credential ${r.credential_removed}, which stays in the vault`;
+  }
   if (r.hosted) return `is on ${to}`;
   if (r.provider_access_before) return `is not on ${to}; it keeps its address but loses the provider's access`;
   return 'keeps its own address and credential';

@@ -133,18 +133,13 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
 export const PANEL_TABS: ReadonlySet<string> = new Set(['git', 'registry', 'notifications', 'ai', 'mcp']);
 
 /**
- * A mirrored row the legacy panel cannot fully edit (VM-1210): a git provider record holds name, URL, owner and token,
- * but not the further secrets of its integration (a GitHub App's private key, a Gitea registry's tokens) nor its
- * MCP-for-agents setup. Such rows
- * keep a card on their panel tab too, so the integration dialog and the MCP form stay reachable.
+ * A mirrored git host that is a registry too (VM-1210): its registry's tokens are set on its card on the Registry tab,
+ * which no panel of that tab lists. On the Git tab the list of hosts holds it.
  */
 export function needsIntegrationCard(
   i: Pick<Integration, 'provider' | 'migrated_from'> & { kinds?: readonly string[] },
 ): boolean {
-  if (i.migrated_from?.table !== 'git_providers') return false;
-  // A Gitea's (VM-1695) and a GitLab's (VM-2965) further secrets are their registry's: only one that is a registry
-  // needs its card for them.
-  if ((i.provider === 'gitea' || i.provider === 'gitlab') && !i.kinds?.includes('registry')) return false;
+  if (i.migrated_from?.table !== 'git_providers' || !i.kinds?.includes('registry')) return false;
   return (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
 }
 
@@ -154,16 +149,20 @@ const channelRow = (i: Pick<Integration, 'kinds' | 'migrated_from'>): boolean =>
 
 /**
  * The cards a tab lists: the integrations of its kind, without the panel's mirrored rows (except those the panel
- * cannot fully edit, {@link needsIntegrationCard}); sorted by name.
+ * cannot fully edit, {@link needsIntegrationCard}); sorted by name. On the Git tab every host is a row of the list
+ * (VM-3178; `hosts`: the ids of those without a record), so only an integration that hosts no repos has a card.
  */
 export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrated_from' | 'provider'>>(
   tab: Pick<IntegrationTab, 'path' | 'kind'>,
-  rows: readonly I[],
+  rows: readonly (I & { id?: string })[],
+  hosts: ReadonlySet<string> = new Set(),
 ): I[] {
+  const git = tab.path === 'git';
   return rows
     .filter(
       (i) =>
         i.kinds.includes(tab.kind) &&
+        !(git && (i.migrated_from !== null || hosts.has(i.id ?? ''))) &&
         !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i) && !channelRow(i)),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -1187,10 +1186,10 @@ export function headerProblem(header: string): string | null {
   return /^[A-Za-z0-9-]{1,100}$/.test(header) ? null : 'Letters, digits and dashes only.';
 }
 
-/** The tab that lists an integration's card: the first tab of its kinds showing it, else its first kind's tab. */
+/** The tab that lists an integration: Git for a git host, else the first tab of its kinds with its card, else its first kind's tab. */
 export function tabFor(i: Pick<Integration, 'name' | 'kinds' | 'migrated_from' | 'provider'>): IntegrationTab | null {
   const of = INTEGRATION_TABS.filter((t) => i.kinds.includes(t.kind));
-  return of.find((t) => cardsFor(t, [i]).length > 0) ?? of[0] ?? null;
+  return of.find((t) => t.path === 'git' || cardsFor(t, [i]).length > 0) ?? of[0] ?? null;
 }
 
 /**

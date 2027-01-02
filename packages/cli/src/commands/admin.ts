@@ -625,7 +625,8 @@ export const adminCommands: Command[] = [
       'git-provider': {
         type: 'string',
         value: '<name>',
-        description: 'git provider hosting its repos (owner; default: the default provider, vibem git provider ls)',
+        description:
+          'git provider hosting its repos (owner; default: the default host; vibem integration ls --kind git)',
       },
       workshop: { type: 'boolean', description: 'a chat-first workshop without the autonomous loop (SPEC §17.34)' },
       chat: {
