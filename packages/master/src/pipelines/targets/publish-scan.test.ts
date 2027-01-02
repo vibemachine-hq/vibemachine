@@ -10,7 +10,7 @@ const found = (...lines: string[]) => addedPrivateAddresses(diff('a.txt', added(
 
 describe('addedPrivateAddresses (VM-3119)', () => {
   it('names private, shared and link-local addresses, not public ones, versions or longer numbers', () => {
-    expect(found('10.0.1.2 172.16.0.1 172.31.9.9 192.168.1.7 100.64.0.1 169.254.1.1')).toHaveLength(6);
+    expect(found('10.0.1.2 172.16.0.1 172.31.9.9 192.168.77.7 100.64.0.1 169.254.1.1')).toHaveLength(6);
     expect(
       found('8.8.8.8 172.15.0.1 172.32.0.1 192.0.2.4 127.0.0.1 100.63.0.1 10.0.0 1.10.0.0.1 10.0.0.1.2 10.0.0.256'),
     ).toEqual([]);

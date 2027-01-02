@@ -132,7 +132,6 @@ export class PublishTarget implements PipelineTargetRunner {
     if (pipeline.project_id === null) {
       out.push(`step ${step.name}: a publish step exports a project's repos: global pipelines have none`);
     }
-    if (!step.run && !t.dir) out.push(`step ${step.name}: a publish step needs run (the export command) or dir`);
     if (t.ref?.commit && !t.repos?.length) out.push('ref.commit needs repos (which repos the commit is in)');
     return out;
   }

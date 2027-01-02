@@ -1,0 +1,36 @@
+# A clean export of a project published to another repository (task VM-3119, SPEC §17.45.12): a tag in the project's own
+# repo builds the docs, `dist/docs` becomes one commit on top of `public-docs`, and the CI run and release of that tag
+# there are reported. Nothing is pushed before the owner approved the diff in the inbox.
+#
+# Before the first run: add the destination as a repo of the project (`public-docs` below; any git host) with a
+# credential that may push, and change the names, commands and author.
+#
+#   vibem pipeline add -f docs/pipelines/publish.yaml -p <project>
+#   vibem pipeline test publish -p <project>
+name: publish
+description: Publish the built docs to the public repository, after the owner approved the diff
+approval: false # the publish step always asks; `true` would ask a second time, before the build
+triggers: [{ type: tag, pattern: 'v*' }]
+rules: { concurrency: queue }
+steps:
+  - name: publish
+    target:
+      publish:
+        to: public-docs
+        author: { name: Release Bot, email: release@example.com }
+        dir: dist/docs # without it the command fills $VIBEM_EXPORT_DIR
+        check: test -f index.html
+        tag: '{{trigger.ref}}'
+    run: pnpm install --frozen-lockfile && pnpm docs:build
+    timeout_minutes: 30
+  - name: ci # GitHub only: the destination's workflow run of the tag, and the release it made
+    target:
+      git:
+        action: wait_ci
+        repo: public-docs
+        # integration: <name> -- when the destination is not on the project's own git host
+        workflow: release.yml
+        ref: '{{steps.publish.outputs.tag}}'
+        sha: '{{steps.publish.outputs.sha}}'
+    timeout_minutes: 60
+    resume_after_restart: true

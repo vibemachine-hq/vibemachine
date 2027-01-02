@@ -295,6 +295,7 @@ describe('release-nightly pipeline (VM-1846)', () => {
       url: IMAGES_URL,
       sha: DEV,
       tags: TAG,
+      release: '',
     });
     expect(run.logs.images).toContain(`tags at ${DEV.slice(0, 12)}: ${TAG}`);
   });

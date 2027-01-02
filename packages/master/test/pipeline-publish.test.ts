@@ -244,3 +244,27 @@ it('a real publish step: export, scan, card with the diff, push with the repo’
     await server.close();
   }
 });
+
+it('the example definition is valid, and a publish step is refused where it cannot work', async () => {
+  const yaml = readFileSync(new URL('../../../docs/pipelines/publish.yaml', import.meta.url), 'utf8');
+  const add = (text: string) =>
+    call<{ error?: { details: { problems: string[] } } }>('POST', '/pipelines', { project: 'lib', yaml: text });
+  expect((await add(yaml)).body.error!.details.problems.join()).toContain('the project has no repo public-docs');
+  const project = db.repos.projects.list()[0]!;
+  db.repos.repos.create({
+    project_id: project.id,
+    name: 'public-docs',
+    remote: 'https://git.example.com/a/c.git',
+  } as never);
+  const ok = await add(yaml);
+  expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+  const bad = async (publish: string, rest = '') =>
+    (
+      await add(
+        `name: bad\nsteps:\n  - {name: s, target: {publish: {to: public, author: {name: B, email: b@example.com}${publish}}}${rest}}\n`,
+      )
+    ).body.error!.details.problems.join();
+  expect(await bad('')).toContain('needs run (the export command) or dir');
+  expect(await bad(", dir: x, tag: '{{vars.nope}}'")).toContain('nope');
+  expect(await bad(", dir: x, message: 'Co-authored-by: X <x@example.com>'")).toContain('co-author');
+});

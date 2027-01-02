@@ -8,7 +8,7 @@
  * - `tls/` (the internal CA nodes pin), `git/` (built-in git hosting), `artifacts/`, `transcripts/` (optional),
  *   `registry/` and `project_files/` (optional, large) and the in-process node's identity and settings (`node/*.json`, `accounts/`,
  *   `config/`, `skills/`, `mcp/`).
- * Disposable or rebuildable parts stay out: `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces,
+ * Disposable or rebuildable parts stay out: `mirror-cache/`, `publish-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces,
  * `backups/` itself, lock files.
  *
  * A backup is written to a `.partial` directory and renamed when complete, so a listed backup is always whole. The

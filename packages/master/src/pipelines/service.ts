@@ -572,7 +572,7 @@ export class PipelineService {
     const kind = pipelineTargetKind(s.target);
     const w = `${where}.target.${kind}`;
     const takesCommand = PIPELINE_COMMAND_TARGETS.includes(kind);
-    // A publish step may export a folder as it is (its `dir`, checked by the target).
+    // A publish step may export a folder as it is (its `dir`, checked below).
     if (takesCommand && !s.run && kind !== 'publish') out.push(`${where}: a ${kind} step needs run (the command)`);
     if (!takesCommand && s.run) out.push(`${where}: a ${kind} step takes no run command`);
     for (const [k, v] of Object.entries(s.env ?? {})) c.literal(k, v, `${where}.env.${k}`);
@@ -653,6 +653,7 @@ export class PipelineService {
     if (t.publish) {
       const g = t.publish;
       if (where.startsWith('rollback_steps')) out.push(`${where}: a publish step cannot be a rollback step`);
+      if (!s.run && !g.dir) out.push(`${where}: a publish step needs run (the export command) or dir`);
       if (s.record_build?.file) out.push(`${where}.record_build: a publish step builds no file`);
       if (g.node) c.checkNode(g.node, `${w}.node`);
       for (const r of p.project_id ? new Set([g.to, ...(g.repos ?? [])]) : []) {

@@ -7821,3 +7821,17 @@ Run page keeps the answer rows: it shows no cards.
   optional: a missing one is named by the test but raises no inbox item and does not degrade the integration.
 - `Actions: write` is asked with a workflow dispatch without its required `ref`, at a real workflow. In a repo without
   one it is listed as not tested: an unknown workflow's 404 would not tell a missing permission from a missing workflow.
+
+### 2027-01-02 — Publishing to another repository is a pipeline step that waits for the owner (agent decision, VM-3119)
+
+- A step kind `publish` instead of a record of its own: triggers, several targets, logs, reruns and the CI wait exist in
+  pipelines already.
+- Its card uses the owner-only gate `pipeline`, not `push_public`: runs may file `push_public` and it can be switched
+  off, while a publish must always ask, after the scan and with the exact commit.
+- The run waits without a job or a checkout. The approved commit is kept on the master, so nothing is built
+  again between the approval and the push.
+- "Made by VibeMachine" means a commit recorded in `pipeline_publishes`, never judged by its author: anyone can write that
+  name. After a restored backup the newest publishes may count as foreign, and the step asks.
+- The owner can go on above foreign commits; they stay in the history. There is no option to overwrite them.
+- A known secret in the export blocks, although the diff would show it masked: the push would not be.
+- Following a release works on GitHub only, as `wait_ci` does; other hosts get the push and the tag.

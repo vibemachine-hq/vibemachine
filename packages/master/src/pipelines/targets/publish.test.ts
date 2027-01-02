@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { PipelineStep, Repo } from '@vibem/shared';
+import type { PipelineStep } from '@vibem/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startHttpGit, type HttpGitServer } from '../../../../node/test/http-git.js';
 import { memoryDb } from '../../../test/db.js';
@@ -42,7 +42,6 @@ let root: string;
 let server: HttpGitServer;
 let db: MasterDatabase;
 let projectId: string;
-let repo: Repo;
 let bare: string;
 let checkout: string;
 let files: Map<string, Buffer>;
@@ -73,12 +72,12 @@ beforeEach(() => {
   checkout = join(tmp, `checkout${n}`);
   db = memoryDb();
   projectId = db.repos.projects.create({ slug: 'p', name: 'P' }).id;
-  repo = db.repos.repos.create({
+  db.repos.repos.create({
     project_id: projectId,
     name: 'public',
     remote: `${server.url}/out${n}.git`,
     merge_to: 'main',
-  } as never) as Repo;
+  } as never);
   files = new Map();
   kept = [];
   commands = [];

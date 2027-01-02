@@ -5459,7 +5459,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `transcripts/` (config `backups.transcripts`, default on; the transcript search index is in the database),
   `registry/` (config `backups.registry`, default off: large, rebuildable), `doctor.json` and the in-process node's
   identity and settings (`node/*.json`, `accounts/`, `config/`, `skills/`, `mcp/`). Disposable parts stay out:
-  `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces, lock files and the backups themselves; the
+  `mirror-cache/`, `publish-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces, lock files and the backups themselves; the
   copied database leaves `idempotency_keys` empty (short-lived replay state, task VM-325; the database maintenance
   copies too). A
   backup is written to `<name>.partial` and renamed when complete; afterwards all but the newest `backups.keep`
@@ -9641,7 +9641,9 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   a row; other errors fail the step); a conclusion other than `success` fails the step with `<workflow> run <id> ended
   <conclusion> (failed: <jobs>): <url>`. Outputs `run_id`, `conclusion`, `url`, `sha` and `tags`: the tags at the
   run's commit, space-separated (`GitProvider.tagsAt`; GitHub: the tag refs, annotated ones dereferenced; empty on
-  hosts without it), e.g. the `X.Y.Z-nightly.YYYYMMDD` the Images run of a main push wrote. A safe wait: mark it
+  hosts without it), e.g. the `X.Y.Z-nightly.YYYYMMDD` the Images run of a main push wrote; `release` (VM-3119): the
+  address of the published release of `ref` when that is such a tag, else of one of them (`GitProvider.releaseUrl`,
+  GitHub), empty without one; a release that cannot be read fails nothing. A safe wait: mark it
   `resume_after_restart`. The
   reference uses (docs/RELEASING.md, VM-1388, VM-1479, VM-1846):
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
@@ -9769,6 +9771,9 @@ with the master key (a stack file may hold credentials), so a run that goes on a
 header value with a line break fails the step, a body object is sent as JSON (`content-type` default
 `application/json`), outputs `status=<code>`.
 
+- **`publish`** (VM-3119): a clean export as one commit on top of another repo's branch, after the owner approved the
+  diff: §17.45.12.
+
 #### 17.45.3 Triggers
 Each trigger fires **once per event** (dedupe key: pipeline, trigger index, event seq or delivery id), from the event
 log like automations (§17.11; the consumer starts at the newest event, never replays history):
@@ -9854,6 +9859,12 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   `VIBEM_FAILED_STEP`, then the run fails). A step's timeout stops it (container stop, SSH channel close, HTTP abort).
 - **Logs**: per step, output tail 256 KiB (job log), secret values and everything the redactor knows replaced before
   anything is stored or streamed; logs never hold credentials.
+- **A step may wait for the owner** (VM-3119, `PipelineStepResult.hold`; only `publish` steps do): the run goes to
+  `waiting_approval` at that step, gives its job back, so that another run may start, and opens an owner-only card of the
+  gate `pipeline` with the step's title and text. Approved, the run goes on at once, windows or not, and runs the
+  step again from its start below its earlier log; the step may ask again. Any other answer ends the run `rejected`; a
+  closed project ends it `cancelled`. The wait survives a master restart. Shared checkouts are released meanwhile.
+  Rollback steps cannot wait.
 - **Cancel** stops the current step and runs nothing else (no rollback). **Rerun from a step** starts a new run of the
   same pipeline version with the same trigger, commits and vars, copying earlier steps' outputs. From whichever step it
   starts, it takes the commits the old run checked out (VM-2476), not the branch as it is now: that is a new run. A
@@ -10058,6 +10069,38 @@ dry-run lists `token cap` and `headroom` checks (`warn` when the step would be s
   with the retention and limits of run artifacts: 100 MiB per file, 1 GiB for the files of the builds a pipeline run
   recorded. A file that is missing or refused is a record that failed; if only the record fails, the error names the
   stored artifact.
+
+#### 17.45.12 Publish steps (VM-3119)
+`src/pipelines/targets/publish.ts`. For a project that develops in one place and publishes in another: a subfolder, a built
+tree, generated docs, an SDK, the open part of a private repo. A push mirror (§17.33) sends the whole history; a publish
+step sends one commit per publish. Any trigger starts it, a pipeline may have several. Project pipelines only.
+Example: `docs/pipelines/publish.yaml`.
+- **Settings**: `{to, branch?, author {name, email}, dir?, check?, message?, tag?, max_file_mb? (10), allow?, node?,
+  repos?, ref?, memory_mb?}` and the step's `run`. `to` is a repo of the project on any git host, reached with its own
+  credential or deploy key; `branch` defaults to its `merge_to`. `branch`, `message` and `tag` take placeholders; a `refs/tags/`
+  prefix is dropped, so `{{trigger.ref}}` of a tag trigger works.
+- **Export**: in a node container with the checkout of a `node` step, `run` writes into `$VIBEM_EXPORT_DIR`: `dir`
+  of the checkout, else a fresh folder. It runs with `sh -e`, so a failing command does not leave half an export. Without
+  `run`, `dir` is published as it is. `check` (the project's own) must succeed in that folder. Every file in it is
+  taken, ignored ones too. It reaches the master as a git bundle of one commit without parents; nothing is unpacked there.
+  An empty export, another git repo inside it and Git LFS pointers fail the step.
+- **Commit**: that tree on top of the destination's head, author and committer `author`, message `message` (default
+  `Publish <tag>` or `Publish <date>`) without co-author lines. The same content as the destination's publishes nothing
+  and ends the run as succeeded; with a new `tag` only the tag is published.
+- **Scan** of what the commit adds: gitleaks, denied paths and `mirrors.scan_allow` as before a mirror push, files over
+  `max_file_mb`, private addresses (RFC 1918, 100.64/10, 169.254/16), and lines the redactor would change (values of the
+  vault, token shapes). Any finding fails the step and nothing can be approved. The log lists each with a fingerprint
+  for `allow`; an inline allow marker works too.
+- **Approval**: always, whoever started the run, with the sources, the destination, the message, the scan and the
+  diff; the whole diff is an artifact of the project. Only the owner answers. Approved, exactly that commit is pushed, never
+  forced, then the tag. When the destination moved meanwhile, the step begins again and asks again. An existing
+  tag fails the step and is never moved.
+- **Foreign commits**: `pipeline_publishes` keeps what each step prepared and pushed. A destination head that is none of
+  these commits stops the step before the export with a card that lists the commits. "Go on above them" keeps them as
+  history and leads to the card with the diff; they are asked about again when more arrive.
+- **Outputs**: `sha`, `branch`, `previous`, `tag`, `changed`. A `git` step `wait_ci` with `repo: <destination>`,
+  `ref: {{steps.<step>.outputs.tag}}` and `sha` follows the destination's CI run and reports its release (GitHub).
+- The master keeps one bare repo per destination in `<data>/publish-cache`, not part of backups.
 
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
