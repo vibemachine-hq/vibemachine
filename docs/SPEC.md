@@ -3556,6 +3556,11 @@ dev|test|merge] [--global]`.
   run's read credentials cover only the branches that existed at its setup, VM-237); no second merge run starts while
   one is active, and the scheduler starts the next one for that task once it ends. Results are
   `run.merged` / `run.merge_conflict` / `run.merge_failed` activity events. Chat branches join with M5 (task 80).
+- **Branch cleanup after a merge (VM-3177).** A git host makes the first branch pushed to an empty repo its default
+  branch and refuses to delete it. Before the master deletes a merged run branch that is the host's default branch, it
+  makes `merge_to` the default (Gitea, Forgejo, GitHub, GitLab, Bitbucket; git alone cannot do that on a remote with
+  its own credential or an SSH remote). A cleanup that fails never fails the merge: the result carries
+  `cleanup` (why), `run.merged` names it and the run log shows the merge as a warning. No merge task, no inbox item.
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
 - Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).
   **Push on demand (task VM-154, owner 2026-11-30):** a run saves committed work early with `vibem run push`

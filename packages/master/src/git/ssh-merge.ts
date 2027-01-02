@@ -16,6 +16,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { gitIdentityEnv, type GitIdentity, type MergeBranchResult } from '@vibem/shared';
 import { mergeHead } from '@vibem/shared/node';
+import { mergeCleanup } from './provider-http.js';
 import { sshTarget, type SshUpstream } from './ssh-bridge.js';
 import { withSshGit } from './ssh-git.js';
 
@@ -102,14 +103,17 @@ export class SshMerger {
     const head = await mergeHead((args) => git(['-C', dir, ...args]), tip, input.sha);
     if (!head) return { status: 'missing', message: `commit ${input.sha} is not on branch ${input.head}` };
     const push = (refspec: string) => git([...transport, '-C', dir, 'push', '--quiet', remote, refspec]);
-    const deleteHead = async () => {
-      if (input.deleteHead && head === tip) await push(`:refs/heads/${input.head}`).catch(() => undefined);
+    // Git cannot change the remote's default branch: one it refuses to delete is a warning of the merge (VM-3177).
+    const deleteHead = async (): Promise<{ cleanup?: string }> => {
+      const r = await mergeCleanup(
+        input.deleteHead === true && head === tip && (() => push(`:refs/heads/${input.head}`)),
+      );
+      return /remote ref does not exist/i.test(r.cleanup ?? '') ? {} : r;
     };
     if (!base) {
       // The base branch does not exist yet (an empty remote, task VM-69): the merge creates it at `head`.
       await push(`${head}:refs/heads/${input.base}`);
-      await deleteHead();
-      return { status: 'fast_forward', sha: head };
+      return { status: 'fast_forward', sha: head, ...(await deleteHead()) };
     }
     const isAncestor = (a: string, b: string) =>
       git(['-C', dir, 'merge-base', '--is-ancestor', a, b]).then(
@@ -117,8 +121,7 @@ export class SshMerger {
         () => false,
       );
     if (await isAncestor(head, base)) {
-      await deleteHead();
-      return { status: 'up_to_date' };
+      return { status: 'up_to_date', ...(await deleteHead()) };
     }
     let sha: string;
     let status: 'fast_forward' | 'merged';
@@ -141,8 +144,7 @@ export class SshMerger {
       status = 'merged';
     }
     await push(`${sha}:refs/heads/${input.base}`);
-    await deleteHead();
-    return { status, sha };
+    return { status, sha, ...(await deleteHead()) };
   }
 }
 

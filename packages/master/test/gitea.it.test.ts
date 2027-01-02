@@ -342,6 +342,37 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await git.deleteRepo('it-ta-code');
   });
 
+  it('the first merge into an empty repo makes the base the default branch and deletes the run branch (VM-3177)', async () => {
+    await git.createRepo({ name: 'it-empty-code' });
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-gitea-empty-'));
+    tmp.push(dir);
+    const headers = { authorization: `token ${token}` };
+    const me = (await (await fetch(`${url}/api/v1/user`, { headers })).json()) as { login: string };
+    const remote = new URL(`${url}/${owner}/it-empty-code.git`);
+    remote.username = me.login;
+    remote.password = token!;
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    const g = (...args: string[]) =>
+      run('git', ['-c', 'user.name=it', '-c', 'user.email=it@vibemachine.invalid', ...args], { cwd: dir, env });
+    await g('init', '-q', '-b', 'vibem/run-first');
+    await writeFile(join(dir, 'a.txt'), 'a\n');
+    await g('add', 'a.txt');
+    await g('commit', '-qm', 'first');
+    await g('push', '-q', remote.toString(), 'vibem/run-first:vibem/run-first');
+    // The server turns the first pushed branch into the default one shortly after the push.
+    await expect
+      .poll(async () => (await git.getRepo('it-empty-code'))?.defaultBranch, { timeout: 15_000 })
+      .toBe('vibem/run-first');
+    const input = { repo: 'it-empty-code', head: 'vibem/run-first', base: 'main', title: 'Merge', deleteHead: true };
+    expect(await git.mergeBranch!(input)).toEqual({ status: 'fast_forward', sha: expect.any(String) });
+    expect((await git.getRepo('it-empty-code'))?.defaultBranch).toBe('main');
+    const branches = (await (
+      await fetch(`${url}/api/v1/repos/${owner}/it-empty-code/branches`, { headers })
+    ).json()) as { name: string }[];
+    expect(branches.map((b) => b.name)).toEqual(['main']);
+    await git.deleteRepo('it-empty-code');
+  });
+
   it('mergeBranch (task 52): fast-forward, merge commit, up to date, conflict (base untouched), missing branch; deleteMergedBranch (task 300)', async () => {
     await git.createRepo({ name: 'it-m-code' });
     await git.seedFiles({ repo: 'it-m-code', files: [{ path: 'a.txt', content: 'a\n' }], message: 'init' });

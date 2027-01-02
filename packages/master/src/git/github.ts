@@ -19,6 +19,8 @@ import {
   providerBaseUrl,
   serverMessage,
   type JsonResponse,
+  deleteMergedHead,
+  mergeCleanup,
   notOnHead,
 } from './provider-http.js';
 import {
@@ -558,14 +560,11 @@ export class GitHubProvider implements GitProvider {
     }
     const headRef = input.sha ? headSha : input.head;
     const baseSha = await this.branchHead(input.repo, input.base);
-    const drop = async () => {
-      if (input.deleteHead)
-        await this.request('DELETE', `${repo}/git/refs/heads/${encPath(input.head)}`, { allow: [404, 422] });
-    };
+    const drop = () =>
+      mergeCleanup(input.deleteHead === true && (() => this.deleteMerged(repo, input.head, input.base)));
     if (baseSha === null) {
       await this.request('POST', `${repo}/git/refs`, { body: { ref: `refs/heads/${input.base}`, sha: headSha } });
-      await drop();
-      return { status: 'fast_forward', sha: headSha };
+      return { status: 'fast_forward', sha: headSha, ...(await drop()) };
     }
     if (baseSha === headSha) return { status: 'up_to_date' };
     const cmp = await this.compare(repo, input.base, headRef);
@@ -577,8 +576,7 @@ export class GitHubProvider implements GitProvider {
         allow: [422],
       });
       if (ff.status < 300) {
-        await drop();
-        return { status: 'fast_forward', sha: headSha };
+        return { status: 'fast_forward', sha: headSha, ...(await drop()) };
       }
       // `base` moved since the compare: a merge commit then.
     }
@@ -595,8 +593,7 @@ export class GitHubProvider implements GitProvider {
       const files = (await this.compare(repo, input.base, headRef))?.files ?? [];
       return { status: 'conflict', files };
     }
-    await drop();
-    return { status: 'merged', sha: merged.body?.sha ?? null };
+    return { status: 'merged', sha: merged.body?.sha ?? null, ...(await drop()) };
   }
 
   async deleteMergedBranch(input: DeleteMergedBranchInput): Promise<DeleteMergedBranchResult> {
@@ -606,8 +603,23 @@ export class GitHubProvider implements GitProvider {
     const cmp = await this.compare(repo, input.base, input.branch);
     if (!cmp) return 'missing';
     if (cmp.aheadBy > 0) return 'not_merged';
-    const del = await this.request('DELETE', `${repo}/git/refs/heads/${encPath(input.branch)}`, { allow: [404, 422] });
-    return del.status === 404 || del.status === 422 ? 'missing' : 'deleted';
+    return (await this.deleteMerged(repo, input.branch, input.base)) ? 'deleted' : 'missing';
+  }
+
+  private deleteMerged(repo: string, head: string, base: string): Promise<boolean> {
+    return deleteMergedHead(head, base, {
+      defaultBranch: async () => (await this.request<GhRepo>('GET', repo)).body?.default_branch,
+      setDefaultBranch: (branch) => this.request('PATCH', repo, { body: { default_branch: branch } }),
+      remove: async () => {
+        const del = await this.request('DELETE', `${repo}/git/refs/heads/${encPath(head)}`, { allow: [404, 422] });
+        if (del.status === 404) return false;
+        if (del.status !== 422) return true;
+        // 422 is both "Reference does not exist" and a rule that keeps the branch.
+        const said = serverMessage(del.body);
+        if (/does not exist/i.test(said)) return false;
+        throw new GitProviderError('invalid', `GitHub refused to delete ${head}${said}`, 422);
+      },
+    });
   }
 
   async openPullRequest(input: OpenPullRequestInput): Promise<PullRequestInfo> {

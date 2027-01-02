@@ -873,7 +873,13 @@ export const RepoPushTokenDelete = named(
     revoked: z.boolean(),
     /** With `?merge=`: the merge of that branch into `merge_to` (status fast_forward|merged|up_to_date|conflict|missing). */
     merge: z
-      .object({ status: z.string(), sha: z.string().nullable().optional(), files: z.array(z.string()).optional() })
+      .object({
+        status: z.string(),
+        sha: z.string().nullable().optional(),
+        files: z.array(z.string()).optional(),
+        /** Why the merged branch could not be deleted (the merge itself is done). */
+        cleanup: z.string().optional(),
+      })
       .nullable(),
   }),
 );

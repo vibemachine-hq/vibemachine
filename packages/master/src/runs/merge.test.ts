@@ -103,6 +103,35 @@ describe('MergeService (task 52)', () => {
     expect(mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge')).toEqual([]);
   });
 
+  it('a run branch that cannot be deleted after the merge is a warning: no merge task, no card (VM-3177)', async () => {
+    const said = 'Gitea: can not delete default branch (403)';
+    const log: { state: string; detail: string }[] = [];
+    const logged = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      runLog: { record: (_id: string, e: never) => void log.push(e) } as never,
+    });
+    const first = endedRun('succeeded', ['workspace']);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${first.id}`, { status: 'fast_forward', sha: 'f1', cleanup: said });
+    expect((await logged.afterRun(first))[0]?.result).toMatchObject({ status: 'fast_forward', cleanup: said });
+    // Everything merged on review before: the run-end cleanup itself fails.
+    const second = endedRun('succeeded', ['workspace']);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${second.id}`, { status: 'up_to_date' });
+    git.deleteMergedBranch = () => Promise.reject(new Error(said));
+    expect((await logged.afterRun(second))[0]?.result).toEqual({ status: 'up_to_date', cleanup: said });
+
+    expect(log.map((e) => e.state)).toEqual(['warn', 'warn']);
+    expect(log.every((e) => e.detail.includes(said))).toBe(true);
+    expect(mdb.repos.events.list({ type: 'run.merged' })).toHaveLength(2);
+    expect(mdb.repos.events.list({ type: 'run.merge_failed' })).toEqual([]);
+    expect(mdb.repos.runs.get(first.id)?.stamps?.landed_repos).toEqual(['workspace']);
+    expect(mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge')).toEqual([]);
+    expect(mdb.repos.inbox.list({})).toEqual([]);
+  });
+
   it('commits of every run type on its own run branch are merged after the run, the global controller too (VM-804)', async () => {
     const internal = mdb.repos.projects.create({ slug: 'gc', name: 'GC', internal: true } as never);
     await git.createRepo({ name: 'gc-workspace' });

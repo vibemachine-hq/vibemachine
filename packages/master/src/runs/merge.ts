@@ -1,7 +1,7 @@
 /**
  * Post-run merge (SPEC §6.5, task 52): after a run ended with work (succeeded, stopped, limited), every project repo
  * with commits on the run branch the node pushed is merged into its `merge_to` on the git provider — fast-forward,
- * else a merge commit — and the run branch is deleted. A conflict changes nothing on `merge_to` and becomes a
+ * else a merge commit — and the run branch is deleted (a deletion that fails is a warning, VM-3177). A conflict changes nothing on `merge_to` and becomes a
  * **merge task** (type `merge`, priority 0), which makes the next run a merge run (§6.2) that gets the project's
  * agent-editable `merge-rules` prompt. Merges of one project run one after another. Once `merge_to` contains a
  * conflicting branch (the merge run merged it), the branch is deleted on the provider too (task 300).
@@ -820,13 +820,11 @@ export class MergeService {
       // Nothing left after the per-task merges (VM-1605): providers keep a head they did not merge, so the run branch
       // is dropped here (once `merge_to` contains it; builtin and node merges dropped it already).
       if (result.status === 'up_to_date' && remote && git.deleteMergedBranch && !this.terminals.has(run.id)) {
-        await git.deleteMergedBranch({ repo: remote, branch, base: repo.merge_to }).catch((err: unknown) =>
-          this.opts.log?.('run branch cleanup failed', {
-            run_id: run.id,
-            branch,
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        );
+        try {
+          await git.deleteMergedBranch({ repo: remote, branch, base: repo.merge_to });
+        } catch (err) {
+          merge.result = { ...result, cleanup: err instanceof Error ? err.message : String(err) };
+        }
       }
       // The remote refused the merge (VM-2183: branch protection, rulesets, a credential without push to merge_to): a
       // blocked merge task the run's review tasks wait for, a note on them and one inbox item per repo.
@@ -2030,7 +2028,8 @@ export class MergeService {
       });
       return;
     }
-    const what =
+    const cleanup = 'cleanup' in r && r.cleanup ? clip(r.cleanup, 500) : undefined;
+    const outcome =
       r.status === 'pr_opened'
         ? `pull request #${r.number} opened into ${m.base}: ${r.url}`
         : r.status === 'fast_forward' || r.status === 'merged'
@@ -2040,15 +2039,18 @@ export class MergeService {
             : r.status === 'conflict'
               ? `conflicts with ${m.base}: merge task ${m.task}`
               : `could not be merged into ${m.base}: ${'message' in r ? r.message : r.status}`;
+    const what = cleanup ? `${outcome}; the branch could not be deleted: ${cleanup}` : outcome;
     const failed = r.status === 'error' || r.status === 'missing' || r.status === 'blocked';
+    if (cleanup) this.opts.log?.('run branch cleanup failed', { run_id: run.id, branch: m.branch, error: cleanup });
     if (r.status === 'error' || r.status === 'missing') this.opts.log?.('run merge failed', { run_id: run.id, ...m });
     if (!this.terminals.has(run.id)) {
       this.opts.runLog?.record(run.id, {
         step: 'merge',
-        state: r.status === 'conflict' ? 'warn' : failed ? 'failed' : 'ok',
+        state: r.status === 'conflict' || cleanup ? 'warn' : failed ? 'failed' : 'ok',
         detail: `${m.branch} (${m.repo}) ${what}${failed && m.task ? `: merge task ${m.task}` : ''}`,
         // Name a merge task only when one exists (VM-2183).
         ...(failed ? { hint: mergeFailedHint(m) } : {}),
+        ...(cleanup ? { hint: `The merge is complete. Delete ${m.branch} on the git host by hand.` } : {}),
       });
     }
     this.opts.events?.publish({

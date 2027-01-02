@@ -225,6 +225,8 @@ describe('GitLabProvider (VM-16)', () => {
           return [200, { state: 'merged' }];
         },
         [`PUT ${P}/merge_requests/9`]: () => [200, {}],
+        [`GET ${P}`]: () => [200, { default_branch: 'main' }],
+        [`DELETE ${P}/repository/branches/vibem%2Frun-1`]: () => [204],
         ...opts.extra,
       });
     };
@@ -234,10 +236,37 @@ describe('GitLabProvider (VM-16)', () => {
       expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'merged', sha: 'm1' });
       expect(s.calls.find((c) => c.path.endsWith('/merge'))!.body).toEqual({
         merge_commit_message: 'Merge run 1',
-        should_remove_source_branch: true,
+        should_remove_source_branch: false,
       });
+      expect(s.calls.at(-1)).toMatchObject({ method: 'DELETE', path: `${P}/repository/branches/vibem%2Frun-1` });
       const ff = merging({ statuses: ['mergeable'], after: 'head1' });
       expect(await provider(ff.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
+    });
+
+    it('the run branch became the default: the base takes its place first; a refusal is a warning (VM-3177)', async () => {
+      let defaultBranch = 'vibem/run-1';
+      let refuse = false;
+      const extra: Record<string, Handler> = {
+        [`GET ${P}/repository/branches/main`]: () => [404, {}],
+        [`POST ${P}/repository/branches`]: () => [201, {}],
+        [`GET ${P}`]: () => [200, { default_branch: defaultBranch }],
+        [`PUT ${P}`]: (c) => {
+          if (refuse) return [403, { message: '403 Forbidden' }];
+          defaultBranch = (c.body as { default_branch: string }).default_branch;
+          return [200, {}];
+        },
+      };
+      const s = merging({ statuses: ['mergeable'], extra });
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
+      expect(defaultBranch).toBe('main');
+      expect(s.calls.at(-1)!.method).toBe('DELETE');
+      defaultBranch = 'vibem/run-1';
+      refuse = true;
+      expect(await provider(s.fetchFn).mergeBranch(input)).toEqual({
+        status: 'fast_forward',
+        sha: 'head1',
+        cleanup: expect.any(String),
+      });
     });
 
     it('a conflict closes the merge request and lists the files; nothing new → up_to_date', async () => {
@@ -287,6 +316,7 @@ describe('GitLabProvider (VM-16)', () => {
         ...ns,
         [`GET ${P}/repository/branches/vibem%2Frun-1`]: () => [200, { commit: { id: 'head1' } }],
         [`POST ${P}/repository/branches`]: () => [201, {}],
+        [`GET ${P}`]: () => [200, { default_branch: 'main' }],
         [`DELETE ${P}/repository/branches/vibem%2Frun-1`]: () => [204],
       });
       expect(await provider(fresh.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
@@ -314,6 +344,7 @@ describe('GitLabProvider (VM-16)', () => {
           temp = false;
           return had ? [204] : [404, {}];
         },
+        [`GET ${P}`]: () => [200, { default_branch: 'main' }],
         [`DELETE ${P}/repository/branches/vibem%2Frun-1`]: () => [204],
         [`GET ${P}/repository/commits/${FOREIGN}`]: () => [200, { id: FOREIGN }],
         // VM-1788: from=tip to=<commit> lists what the commit has that the branch lacks: none for a commit of it.

@@ -1109,6 +1109,19 @@ describe('node-side merges (task 333)', () => {
     expect(head(bare, input.head)).toBe(later);
   });
 
+  it('a remote that refuses to delete its default branch gives a warning, the merge counts (VM-3177)', async () => {
+    const bare = remote('first', { 'a.txt': 'a\n' });
+    const sha = commitOn(bare, 'vibem/run-1', { 'a.txt': 'a1\n' }, 'main');
+    git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/vibem/run-1');
+    const input = { head: 'vibem/run-1', base: 'main', title: 'Merge 1', deleteHead: true };
+    expect(await wm.mergeBranch('p', repo({ name: 'code', remote: bare }), input)).toEqual({
+      status: 'fast_forward',
+      sha,
+      cleanup: expect.stringContaining('vibem/run-1'),
+    });
+    expect(head(bare, 'main')).toBe(sha);
+  });
+
   it('fast-forwards, merges with a merge commit, reports conflicts, up to date and missing branches', async () => {
     const bare = remote('m', { 'a.txt': 'a\n', 'b.txt': 'b\n' });
     const r = repo({ name: 'code', remote: bare });

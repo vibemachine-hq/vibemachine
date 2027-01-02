@@ -7772,3 +7772,10 @@ Run page keeps the answer rows: it shows no cards.
   A new repo on such a host is kept and answers a warning, as its clone URL is right once the server is fixed.
 - The clone URL is not replaced by the integration's address. What the provider says it hosts decides where its
   credential goes (VM-1364). An explicit owner setting for it changes stored remotes too and is a task of its own.
+
+### 2027-01-02 — A failed branch cleanup is a warning, and a run branch never stays the host's default (VM-3177)
+
+- The host's default branch changes only when it is the merged branch about to be deleted. A merge that creates a
+  missing branch in any other case (a pipeline creating `main` from `develop`) leaves the default branch alone.
+- The platform deletes the branch in a request of its own after the merge, not with the host's "delete source branch"
+  option: Gitea answers the whole merge with an error when only that deletion fails, GitLab keeps the branch silently.

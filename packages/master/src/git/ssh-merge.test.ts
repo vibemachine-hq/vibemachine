@@ -108,6 +108,21 @@ describe('SshMerger (VM-963)', () => {
     expect(readdirSync(mergeDir)).toEqual([]);
   });
 
+  it('a remote that refuses to delete its default branch gives a warning, the merge counts (VM-3177)', async () => {
+    git(seed, 'checkout', '-qb', 'vibem/run-1');
+    commit('b.txt', 'b\n', 'work');
+    git(seed, 'push', '-q', 'origin', 'vibem/run-1');
+    git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/vibem/run-1');
+    const sha = git(seed, 'rev-parse', 'HEAD');
+    const input = { head: 'vibem/run-1', base: 'main', title: 'Merge', deleteHead: true };
+    expect(await merger().merge(up(), input)).toEqual({
+      status: 'fast_forward',
+      sha,
+      cleanup: expect.stringContaining('vibem/run-1'),
+    });
+    expect(git(bare, 'rev-parse', 'main')).toBe(sha);
+  });
+
   it('merges diverged branches with a merge commit, reports conflicts without changing base, up to date and missing', async () => {
     git(seed, 'checkout', '-qb', 'feature');
     commit('b.txt', 'b\n', 'feature');
