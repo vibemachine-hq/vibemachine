@@ -40,12 +40,14 @@ export class RepoSettingsService {
   async change(
     project: Project,
     repo: Repo,
-    wanted: RepoSettings,
+    given: RepoSettings,
     opts: { dryRun: boolean; actor: string },
   ): Promise<RepoSettingsResult> {
     if (!opts.dryRun && repo.role === 'reference') {
       throw new HttpError(409, 'conflict', `${repo.name} is a reference repo: its settings are only read`);
     }
+    // Topics are a set: sorted, as the providers report them.
+    const wanted = given.topics ? { ...given, topics: [...new Set(given.topics)].sort() } : given;
     const { git, name } = await this.hosted(repo);
     const states = new Map((await this.states(git, name)).map((s) => [s.setting, s]));
     const items = REPO_SETTING_KEYS.filter((k) => wanted[k] !== undefined).map(

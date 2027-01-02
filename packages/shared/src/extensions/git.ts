@@ -614,7 +614,7 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   resolveRepo?(name: string): Promise<RemoteRepo | null>;
   /**
    * The repo's settings at the host (VM-3118), or null when it does not exist. A setting left out is unsupported
-   * there; one the host has but does not show is `unreadable`. Together with {@link changeRepoSettings}; absent = none.
+   * there; one the host has but does not show is `unreadable`. Topics are sorted. Together with {@link changeRepoSettings}; absent = none.
    */
   repoSettings?(name: string): Promise<RepoSettingState[] | null>;
   /**

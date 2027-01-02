@@ -27,8 +27,7 @@ export const RepoSettings = named(
       /** Replaces the list; order and duplicates do not matter. */
       topics: z
         .array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,49}$/, 'expected lowercase letters, digits and "-" (at most 50)'))
-        .max(20)
-        .transform((t) => [...new Set(t)].sort()),
+        .max(20),
       /** `internal` = everyone signed in at the host, or of the enterprise; few hosts have it. */
       visibility: z.enum(REPO_HOST_VISIBILITIES),
       issues: z.boolean(),
