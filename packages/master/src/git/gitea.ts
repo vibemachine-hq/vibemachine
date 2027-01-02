@@ -49,6 +49,8 @@ export interface GiteaProviderOptions {
   token: () => string | undefined;
   /** Organisation or user that owns project repos; default: the token's user. */
   owner?: string;
+  /** The product in messages (default Gitea; Forgejo shares this class). */
+  label?: string;
   fetch?: FetchLike;
   /** Per-request timeout (default 15 s). */
   timeoutMs?: number;
@@ -61,11 +63,12 @@ export interface GiteaProviderOptions {
  * credential inside their container; their node clones, fetches and pushes with this token instead (task VM-178).
  * Scoped in-container access without admin rights: VM-146.
  */
-export const GITEA_REGULAR_DEGRADED = [
-  'No per-run Gitea tokens (machine accounts need a site-admin token): nodes clone and push with this token; ' +
-    "runs fetch through the master's read-only git proxy; the Gitea MCP server is not available.",
+const regularDegraded = (label: string): string[] => [
+  `No per-run ${label} tokens (machine accounts need a site-admin token): nodes clone and push with this token; ` +
+    `runs fetch through the master's read-only git proxy; the Gitea MCP server is not available.`,
   'Repos are created only for the token user or an organisation it may create repos in.',
 ];
+export const GITEA_REGULAR_DEGRADED = regularDegraded('Gitea');
 
 /** Token scopes per access level (Gitea ≥ 1.20 scope names). */
 const TOKEN_SCOPES: Record<RepoAccess, string[]> = {
@@ -113,6 +116,8 @@ export class GiteaProvider implements GitProvider {
     branchProtection: true,
     merge: true,
   };
+  /** The product in messages (VM-3178): this class also serves Forgejo. */
+  private readonly label: string;
   private readonly base: string;
   private readonly fetchFn: FetchLike;
   private readonly timeoutMs: number;
@@ -120,14 +125,15 @@ export class GiteaProvider implements GitProvider {
   private identity: Promise<{ login: string; isAdmin: boolean }> | undefined;
 
   constructor(private readonly opts: GiteaProviderOptions) {
+    this.label = opts.label ?? 'Gitea';
     let parsed: URL;
     try {
       parsed = new URL(opts.url);
     } catch {
-      throw new GitProviderError('invalid', `invalid Gitea URL "${maskUrlSecrets(opts.url)}"`);
+      throw new GitProviderError('invalid', `invalid ${this.label} URL "${maskUrlSecrets(opts.url)}"`);
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new GitProviderError('invalid', 'Gitea URL must be http(s)');
+      throw new GitProviderError('invalid', `${this.label} URL must be http(s)`);
     }
     this.base = parsed.toString().replace(/\/+$/, '');
     this.fetchFn = opts.fetch ?? ((url, init) => fetch(url, init));
@@ -143,7 +149,7 @@ export class GiteaProvider implements GitProvider {
       status.version = v.body?.version;
       const me = await this.whoami();
       status.mode = me.isAdmin ? 'admin' : 'regular';
-      status.degraded = me.isAdmin ? [] : [...GITEA_REGULAR_DEGRADED];
+      status.degraded = me.isAdmin ? [] : regularDegraded(this.label);
       const owner = await this.owner();
       status.owner = owner.login;
       status.ok = true;
@@ -321,7 +327,7 @@ export class GiteaProvider implements GitProvider {
       body: { name: input.tokenName, scopes: TOKEN_SCOPES[access] },
     });
     const token = created.body?.sha1;
-    if (!token) throw new GitProviderError('unavailable', 'Gitea did not return the token');
+    if (!token) throw new GitProviderError('unavailable', `${this.label} did not return the token`);
     return { username, tokenName: input.tokenName, token };
   }
 
@@ -387,7 +393,7 @@ export class GiteaProvider implements GitProvider {
         // Callers take "up to date" for merged: only when `base` has every commit of `head` (VM-2443).
         if (await this.contains(repo, input.base, input.head)) return { status: 'up_to_date' };
       }
-      throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
+      throw new GitProviderError('invalid', `${this.label} refused the pull request${giteaMessage(created.body)}`);
     }
     return this.mergePull(repo, created.body!.number!, input, true);
   }
@@ -402,7 +408,7 @@ export class GiteaProvider implements GitProvider {
     if (created.status < 300) return toPull(created.body!);
     const open = await this.findOpenPull(repo, input.head, input.base);
     if (open === undefined) {
-      throw new GitProviderError('invalid', `Gitea refused the pull request${giteaMessage(created.body)}`);
+      throw new GitProviderError('invalid', `${this.label} refused the pull request${giteaMessage(created.body)}`);
     }
     const updated = await this.request<GiteaPull>('PATCH', `${repo}/pulls/${open}`, {
       body: { title: input.title, body: input.body },
@@ -551,7 +557,7 @@ export class GiteaProvider implements GitProvider {
       const message = giteaMessage(r.body);
       const unknown = events.find((e) => message.includes(e));
       if (!unknown || events.length <= 1) {
-        throw new GitProviderError('invalid', `Gitea refused the webhook${message}`, 422);
+        throw new GitProviderError('invalid', `${this.label} refused the webhook${message}`, 422);
       }
       events = events.filter((e) => e !== unknown);
     }
@@ -577,7 +583,7 @@ export class GiteaProvider implements GitProvider {
       { allow: [404, 409, 422, 500] },
     );
     if (r.status === 500 && !/does not exist|not found/i.test(giteaMessage(r.body))) {
-      throw new GitProviderError('unavailable', `Gitea could not resolve ${ref}${giteaMessage(r.body)}`, 500);
+      throw new GitProviderError('unavailable', `${this.label} could not resolve ${ref}${giteaMessage(r.body)}`, 500);
     }
     return r.status === 200 ? (r.body?.[0]?.sha ?? null) : null;
   }
@@ -615,7 +621,8 @@ export class GiteaProvider implements GitProvider {
           allow: partial ? [403, 404] : [],
         });
         if (r.status !== 200) return [...byContext.values()];
-        if (!r.body) throw new GitProviderError('unavailable', `Gitea sent unreadable commit statuses of ${ref}`);
+        if (!r.body)
+          throw new GitProviderError('unavailable', `${this.label} sent unreadable commit statuses of ${ref}`);
         const items = r.body.statuses ?? [];
         for (const st of items) {
           const context = st.context ?? '';
@@ -629,7 +636,10 @@ export class GiteaProvider implements GitProvider {
       if (partial || (ended && byContext.size >= (total ?? 0))) return [...byContext.values()];
       if (!ended) break;
     }
-    throw new GitProviderError('unavailable', `Gitea did not show every commit status of ${ref}: not all were read`);
+    throw new GitProviderError(
+      'unavailable',
+      `${this.label} did not show every commit status of ${ref}: not all were read`,
+    );
   }
 
   async tagSha(name: string, tag: string): Promise<string | null> {
@@ -657,7 +667,11 @@ export class GiteaProvider implements GitProvider {
     if (r.status >= 300) {
       const now = await this.tagSha(input.repo, input.name);
       if (now) return { status: 'exists', sha: now };
-      throw new GitProviderError('invalid', `Gitea refused the tag ${input.name}${giteaMessage(r.body)}`, r.status);
+      throw new GitProviderError(
+        'invalid',
+        `${this.label} refused the tag ${input.name}${giteaMessage(r.body)}`,
+        r.status,
+      );
     }
     return { status: 'created', sha: r.body?.commit?.sha ?? sha };
   }
@@ -802,7 +816,7 @@ export class GiteaProvider implements GitProvider {
     // The server's rules forbid the merge (VM-2250): final, the pull request stays open and `base` unchanged.
     const refused = (status: number): MergeBranchResult => ({
       status: 'refused',
-      message: `Gitea refused to merge ${input.head} into ${input.base} (${status})${said}`,
+      message: `${this.label} refused to merge ${input.head} into ${input.base} (${status})${said}`,
     });
     const attempt = (Do: 'fast-forward-only' | 'merge') =>
       this.request('POST', `${repo}/pulls/${index}/merge`, {
@@ -837,7 +851,7 @@ export class GiteaProvider implements GitProvider {
         }
         if (ff.status === 500) {
           if (!/diverging|fast.?forward/i.test(giteaMessage(ff.body))) {
-            throw new GitProviderError('unavailable', `Gitea could not merge${giteaMessage(ff.body)}`, 500);
+            throw new GitProviderError('unavailable', `${this.label} could not merge${giteaMessage(ff.body)}`, 500);
           }
           ffable = false; // diverged (base moved since the check): a merge commit from now on
         } else {
@@ -869,7 +883,10 @@ export class GiteaProvider implements GitProvider {
         return { status: 'conflict', files: (files.body ?? []).map((f) => f.filename) };
       }
       if (Date.now() >= deadline + 20_000) {
-        throw new GitProviderError('unavailable', `Gitea did not merge ${input.head} into ${input.base}${said}`);
+        throw new GitProviderError(
+          'unavailable',
+          `${this.label} did not merge ${input.head} into ${input.base}${said}`,
+        );
       }
     }
     const head = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(input.base)}`);
@@ -968,7 +985,7 @@ export class GiteaProvider implements GitProvider {
   private whoami(): Promise<{ login: string; isAdmin: boolean }> {
     this.identity ??= (async () => {
       const me = await this.request<{ login?: string; is_admin?: boolean }>('GET', '/user');
-      if (!me.body?.login) throw new GitProviderError('unavailable', 'Gitea did not name the token user');
+      if (!me.body?.login) throw new GitProviderError('unavailable', `${this.label} did not name the token user`);
       const isAdmin = me.body.is_admin === true;
       this.capabilities.scopedTokens = isAdmin;
       return { login: me.body.login, isAdmin };
@@ -982,7 +999,7 @@ export class GiteaProvider implements GitProvider {
     if ((await this.whoami()).isAdmin) return;
     throw new GitProviderError(
       'unauthorized',
-      `${what} needs a Gitea site-admin token; this token's user is a regular user (regular mode, see Settings › Git)`,
+      `${what} needs a ${this.label} site-admin token; this token's user is a regular user (regular mode, see Settings › Git)`,
       403,
     );
   }
@@ -996,7 +1013,8 @@ export class GiteaProvider implements GitProvider {
       const org = await this.request('GET', `/orgs/${enc(login)}`, { allow: [404] });
       if (org.status !== 404) return { login, isOrg: true };
       const user = await this.request('GET', `/users/${enc(login)}`, { allow: [404] });
-      if (user.status === 404) throw new GitProviderError('not_found', `Gitea owner "${login}" does not exist`, 404);
+      if (user.status === 404)
+        throw new GitProviderError('not_found', `${this.label} owner "${login}" does not exist`, 404);
       return { login, isOrg: false };
     })();
     this.ownerInfo.catch(() => (this.ownerInfo = undefined));
@@ -1013,7 +1031,7 @@ export class GiteaProvider implements GitProvider {
       headers.authorization = `Basic ${Buffer.from(`${opts.basic.username}:${opts.basic.password}`).toString('base64')}`;
     } else {
       const token = this.opts.token();
-      if (!token) throw new GitProviderError('not_configured', 'Gitea admin token is not set in the vault');
+      if (!token) throw new GitProviderError('not_configured', `${this.label} admin token is not set in the vault`);
       headers.authorization = `token ${token}`;
     }
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
@@ -1029,7 +1047,7 @@ export class GiteaProvider implements GitProvider {
     } catch (err) {
       throw new GitProviderError(
         'unavailable',
-        `Gitea unreachable (${method} ${stripQuery(path)}: ${fetchFailure(err, this.timeoutMs)})`,
+        `${this.label} unreachable (${method} ${stripQuery(path)}: ${fetchFailure(err, this.timeoutMs)})`,
       );
     }
     const text = await res.text();
@@ -1045,14 +1063,14 @@ export class GiteaProvider implements GitProvider {
     const where = `${method} ${stripQuery(path)}`;
     const detail = giteaMessage(body);
     if (res.status === 401 || res.status === 403) {
-      throw new GitProviderError('unauthorized', `Gitea refused ${where} (${res.status})${detail}`, res.status);
+      throw new GitProviderError('unauthorized', `${this.label} refused ${where} (${res.status})${detail}`, res.status);
     }
-    if (res.status === 404) throw new GitProviderError('not_found', `Gitea: ${where} not found${detail}`, 404);
-    if (res.status === 409) throw new GitProviderError('exists', `Gitea: ${where} conflict${detail}`, 409);
+    if (res.status === 404) throw new GitProviderError('not_found', `${this.label}: ${where} not found${detail}`, 404);
+    if (res.status === 409) throw new GitProviderError('exists', `${this.label}: ${where} conflict${detail}`, 409);
     if (res.status === 400 || res.status === 422) {
-      throw new GitProviderError('invalid', `Gitea rejected ${where} (${res.status})${detail}`, res.status);
+      throw new GitProviderError('invalid', `${this.label} rejected ${where} (${res.status})${detail}`, res.status);
     }
-    throw new GitProviderError('unavailable', `Gitea error on ${where} (${res.status})${detail}`, res.status);
+    throw new GitProviderError('unavailable', `${this.label} error on ${where} (${res.status})${detail}`, res.status);
   }
 }
 

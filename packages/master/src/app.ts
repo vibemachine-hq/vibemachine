@@ -332,7 +332,13 @@ import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
 import { NODE_RETURN_MS, NodeScripts } from './pipelines/node-scripts.js';
 import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
-import { fixedProjectGit, GitProviderService, repoGit, type ProjectGit } from './git/providers.js';
+import {
+  fixedProjectGit,
+  GitProviderService,
+  repoGit,
+  type GitIntegrationHosts,
+  type ProjectGit,
+} from './git/providers.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, LiveLogins, registerAuth, TokenService } from './auth/index.js';
 import type { MasterDatabase, Repositories } from './db/index.js';
@@ -351,7 +357,7 @@ import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider 
 import { BuiltinGitProvider } from './git/builtin.js';
 import { moveLoopbackRemotes } from './git/builtin-remotes.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
-import { INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from './integrations/legacy.js';
+import { INTEGRATIONS_MIGRATION_ID, setGlobalRepoHost, syncLegacyIntegrations } from './integrations/legacy.js';
 import { legacyBridge, type LegacyBridge } from './integrations/legacy-bridge.js';
 import { registerGitHttp, type OnBuiltinPush } from './git/http.js';
 import { builtinRemote, publishRefUpdates } from './git/ref-events.js';
@@ -1132,7 +1138,7 @@ export async function buildApp({
   // VIBEM_GIT_PROVIDER must name a registered provider (unknown name → startup error), with or without a registry.
   const envGit = git ?? selectGitProvider(registry, env);
   // A git provider record's integration row (VM-1159: a GitHub App row's auth reaches its provider); set below.
-  let integrationHosts: ((name: string) => GitProvider | undefined) | undefined;
+  let integrationHosts: GitIntegrationHosts | undefined;
   let integrationRowConfig: ((providerName: string) => IntegrationConfig | undefined) | undefined;
   const gitProviders =
     !git && db
@@ -1144,7 +1150,14 @@ export async function buildApp({
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
-          integrationGit: (name) => integrationHosts?.(name),
+          integrations: {
+            git: (name) => integrationHosts?.git(name),
+            get: (name) => integrationHosts?.get(name),
+            list: () => integrationHosts?.list() ?? [],
+            resolve: (ref) => integrationHosts?.resolve(ref),
+            default: () => integrationHosts?.default(),
+            setDefault: (name) => integrationHosts?.setDefault(name),
+          },
           createHosted: hostedFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
@@ -1196,7 +1209,7 @@ export async function buildApp({
       })
     : undefined;
   if (integrationService && db) {
-    integrationHosts = (name) => integrationService.integrationGit(name);
+    integrationHosts = integrationService.gitIntegrations((name) => setGlobalRepoHost(db, name, { now }));
     integrationRowConfig = (name) => {
       const row = db.repos.integrations
         .list()
@@ -4002,7 +4015,7 @@ export async function buildApp({
                 gitProviders: () => {
                   // The default provider and every provider a project uses; `none` has nothing to reach.
                   const used = new Set(db.repos.projects.list().map((p) => p.git_provider));
-                  const names = db.repos.gitProviders
+                  const names = gitProviders
                     .list()
                     .filter((r) => r.name !== 'none' && r.kind !== 'none' && (r.is_default || used.has(r.name)))
                     .map((r) => r.name);
@@ -4406,11 +4419,24 @@ export async function buildApp({
         ...(secretVault ? { redactor: secretVault.redactor } : {}),
       })
     : undefined;
+  // The git integration a repo is created on or imported with (VM-3117), or a project moves to (VM-3178).
+  const repoHost =
+    integrationService && gitProviders
+      ? {
+          host: async (ref: string, projectId: string) => {
+            const name = await integrationService.gitHost(ref, projectId);
+            const git = gitProviders.hostNamed(name);
+            if (!git) throw HttpError.badRequest(`the git integration ${name} is not available`, { field: 'host' });
+            return { name, git };
+          },
+        }
+      : {};
   const projectService = db
     ? new ProjectService({
         db,
         git: gitProvider,
         gitFor: projectGit,
+        ...repoHost,
         identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
         ...(bus ? { events: bus } : {}),
         ...(secretVault ? { secrets: secretVault } : {}),
@@ -4758,18 +4784,6 @@ export async function buildApp({
           }),
         );
       }
-      // The git integration a repo is created on or imported with (VM-3117).
-      const repoHost =
-        integrationService && gitProviders
-          ? {
-              host: async (ref: string, projectId: string) => {
-                const name = await integrationService.gitHost(ref, projectId);
-                const git = gitProviders.hostNamed(name);
-                if (!git) throw HttpError.badRequest(`the git integration ${name} is not available`, { field: 'host' });
-                return { name, git };
-              },
-            }
-          : {};
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
         await registerFolderImportRoute(
