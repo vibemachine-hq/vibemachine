@@ -1,5 +1,11 @@
 // Pipelines page model (task VM-990): drafts, what a save sends, YAML documents, text editors, runs and routes.
-import type { Pipeline, PipelineRun, PipelineRunStep, PipelineStep } from '@vibem/shared';
+import {
+  PipelineGitTarget,
+  type Pipeline,
+  type PipelineRun,
+  type PipelineRunStep,
+  type PipelineStep,
+} from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   agentCostText,
@@ -15,6 +21,7 @@ import {
   draftFromDoc,
   draftJson,
   draftOf,
+  gitActionPatch,
   headersText,
   isActiveRun,
   kvText,
@@ -643,5 +650,35 @@ describe('the pipeline changed elsewhere while it is edited (VM-2596)', () => {
       taken: ['vars'],
       clash: ['steps'],
     });
+  });
+});
+
+describe('git step actions (VM-3196)', () => {
+  const step = (git: object) => ({ name: 's', target: { git } }) as PipelineStep;
+
+  it('switching the action drops every field the new one does not take', () => {
+    const t = { action: 'check_ci', repo: 'code', ref: 'main', check: 'Gate', search: 5, on_not_green: 'end_run' };
+    const next = { ...t, ...gitActionPatch(t, 'run_ci') };
+    expect(cleanStep(step(next))).toEqual(step({ action: 'run_ci', repo: 'code', ref: 'main' }));
+    const back = { ...next, workflow: 'ci.yml', inputs: { a: '1' } };
+    expect(cleanStep(step({ ...back, ...gitActionPatch(back, 'merge') }))).toEqual(
+      step({ action: 'merge', repo: 'code' }),
+    );
+  });
+
+  it('what the form writes is a step the master takes', () => {
+    const files = 'package.json\n\nsub/package.json\n'.split('\n');
+    const steps = [
+      { action: 'run_ci', workflow: 'ci.yml', ref: 'main', inputs: parseKv('force=true\ndry-run=') },
+      { action: 'wait_ci', workflow: 'ci.yml', ref: 'main', run_id: '{{steps.a.outputs.run_id}}', sha: '' },
+      { action: 'set_version', ref: 'develop', version: '{{vars.V}}', bump: undefined, files, message: '' },
+    ].map((git) => cleanStep(step(git)).target.git);
+    for (const git of steps) expect(PipelineGitTarget.safeParse(git).error).toBeUndefined();
+    expect(steps[2]!.files).toEqual(['package.json', 'sub/package.json']);
+  });
+
+  it('an input line that cannot be read holds the save', () => {
+    const d = { ...draftOf(pipeline), steps: [step({ action: 'run_ci', inputs: parseKv('force') })] };
+    expect(lineProblems(d)).toEqual(['Step s: Inputs, line 1: write KEY=value']);
   });
 });

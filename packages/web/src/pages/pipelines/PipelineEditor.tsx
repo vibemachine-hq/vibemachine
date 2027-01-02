@@ -52,6 +52,7 @@ import {
   typicalUsage,
   conditionsText,
   draftFromDoc,
+  gitActionPatch,
   headersText,
   lineProblems,
   linesProblem,
@@ -1800,18 +1801,28 @@ function TargetFields({
       );
     case 'git': {
       const action = String(t.action ?? 'merge');
-      const fields = GIT_ACTION_FIELDS[action] ?? [];
+      const fields = GIT_ACTION_FIELDS[action as keyof typeof GIT_ACTION_FIELDS] ?? [];
       const labels: Record<string, [string, string]> = {
         from: ['From branch', 'develop'],
         into: ['Into branch', 'main'],
         name: ['Tag', 'v1.2.0 or v{{steps.version.outputs.value}}'],
         ref:
-          action === 'read_file'
+          action === 'read_file' || action === 'set_version'
             ? ['Branch', 'develop']
-            : ['Ref', action === 'tag' ? 'main' : 'main, a tag or a commit'],
+            : action === 'run_ci' || action === 'wait_ci'
+              ? ['Ref', 'the branch or tag the workflow runs on']
+              : ['Ref', action === 'tag' ? 'main' : 'main, a tag or a commit'],
         path: ['File', 'package.json'],
         field: ['JSON field', 'version (empty: the whole one-line file)'],
         message: [action === 'tag' ? 'Message (annotated)' : 'Commit message', ''],
+        workflow: ['Workflow', 'nightly.yml'],
+        run_id: ['Run ID', '{{steps.<run_ci step>.outputs.run_id}}'],
+        sha: ['Commit', '{{steps.<merge step>.outputs.sha}}'],
+        version: ['Version', '1.2.0 or {{vars.VERSION}}'],
+      };
+      const helps: Record<string, string> = {
+        run_id: 'Empty: the newest run of the workflow on the ref.',
+        sha: 'Without a run ID: the newest run of this commit.',
       };
       return (
         <>
@@ -1819,14 +1830,7 @@ function TargetFields({
             <select
               aria-label="Git action"
               value={action}
-              onChange={(e) => {
-                // Fields the new action does not take go (the save would refuse them).
-                const next = GIT_ACTION_FIELDS[e.target.value] ?? [];
-                const drop = ['from', 'into', 'name', 'ref', 'message', 'path', 'field'].filter(
-                  (k) => !next.includes(k),
-                );
-                setT({ action: e.target.value, ...Object.fromEntries(drop.map((k) => [k, undefined])) });
-              }}
+              onChange={(e) => setT(gitActionPatch(t, e.target.value))}
               className={`${SELECT} md:w-96`}
             >
               {Object.entries(GIT_ACTION_LABELS).map(([k, label]) => (
@@ -1852,8 +1856,43 @@ function TargetFields({
                     className={`${AREA} ${BAD}`}
                   />
                 </Row>
+              ) : k === 'inputs' ? (
+                <Row label="Inputs" help="The workflow's inputs: name=value per line.">
+                  <TextLines
+                    label="Inputs"
+                    value={linesText(t.inputs as Record<string, string> | undefined, kvText)}
+                    problem={linesProblem(t.inputs as object | undefined)}
+                    onChange={(x) => setT({ inputs: parseKv(x) })}
+                    placeholder="force=true"
+                  />
+                </Row>
+              ) : k === 'files' ? (
+                <Row
+                  label="Files"
+                  help="One per line. The first is a JSON file such as package.json, whose version is the branch's."
+                >
+                  <textarea
+                    aria-label="Files"
+                    aria-invalid={bad(`${at}.target.git.files`)}
+                    value={((t.files as string[] | undefined) ?? []).join('\n')}
+                    spellCheck={false}
+                    onChange={(e) => setT({ files: e.target.value.split('\n') })}
+                    rows={Math.max(2, (t.files as string[] | undefined)?.length ?? 0)}
+                    placeholder="package.json"
+                    className={`${MONO_AREA} ${BAD}`}
+                  />
+                </Row>
+              ) : k === 'bump' ? (
+                <Row label="Write">
+                  <Segmented
+                    label="Version written"
+                    value={t.bump === 'patch' ? 'next patch' : 'this version'}
+                    options={['this version', 'next patch'] as const}
+                    onChange={(v) => setT({ bump: v === 'next patch' ? 'patch' : undefined })}
+                  />
+                </Row>
               ) : (
-                text(k, labels[k]![0], labels[k]![1])
+                text(k, labels[k]![0], labels[k]![1], { help: helps[k] })
               )}
             </Fragment>
           ))}
