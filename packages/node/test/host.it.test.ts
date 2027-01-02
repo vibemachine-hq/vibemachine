@@ -249,6 +249,7 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
 
   it('a lost host run without Docker: its uncommitted work is committed by the run user and pushed (VM-2897)', async () => {
     const w = await world();
+    chmodSync(w.tmp, 0o755); // only the data dir below is closed to the run user
     const remotes = join(w.tmp, 'remotes');
     mkdirSync(remotes);
     const seeds = gitSeeds();
