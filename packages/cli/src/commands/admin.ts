@@ -732,7 +732,11 @@ export const adminCommands: Command[] = [
       description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
       'max-file-mb': { type: 'string', value: '<n>', description: 'skip files larger than this (default 10)' },
       'dry-run': { type: 'boolean', description: 'only list what would be imported and skipped' },
-      'git-provider': { type: 'string', value: '<name>', description: 'git provider hosting its repos (owner)' },
+      'git-provider': {
+        type: 'string',
+        value: '<name>',
+        description: 'git host of its repos (owner; vibem integration ls --kind git)',
+      },
     },
     async run(ctx) {
       const folder = resolve(ctx.arg('folder') as string);

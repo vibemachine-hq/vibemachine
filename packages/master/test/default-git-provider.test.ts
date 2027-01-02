@@ -3,7 +3,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ConfigDocument, FolderImportResult, GitProviderEntry } from '@vibem/shared';
+import type {
+  ConfigDocument,
+  FolderImportResult,
+  GitProviderEntry,
+  ProjectArchive,
+  ProjectImportResult,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -181,6 +187,41 @@ describe('the default git provider and the global repo_host role', () => {
     expect(await storedRole()).toBe('other');
     await setRole(EXPLICIT_NULL);
     expect([defaultProvider(), await storedRole()]).toEqual(['builtin', 'builtin']);
+  });
+
+  it('an import does not take a limited or disabled integration of the archived name as its host (VM-3178)', async () => {
+    await start();
+    const added = await ok('POST', '/integrations', {
+      name: 'forge',
+      provider: 'forgejo',
+      kinds: ['git'],
+      url: 'https://forgejo.example.com',
+      auth: { method: 'token', secret: { value: 'fake-forge-token-0123456789' } }, // secret-scan: allow (fake)
+    });
+    const { id } = added.json() as { id: string };
+    const shop = db.repos.projects.getBySlug('shop')!;
+    const remote = 'https://forgejo.example.com/acme/shop.git';
+    db.repos.repos.create({ project_id: shop.id, name: 'workspace', role: 'workspace', remote, provider_access: true });
+    const archive = (await ok('GET', '/projects/shop/export')).json() as ProjectArchive;
+    archive.source = { ...archive.source, git_provider: 'forge', git_provider_kind: 'forgejo' };
+    const load = async (body: object) =>
+      (await ok('POST', '/projects/import', { archive, ...body })).json() as ProjectImportResult;
+
+    expect((await load({ dry_run: true })).notes.join('\n')).toContain(
+      'connected again with the provider of that name',
+    );
+    await ok('PATCH', `/integrations/${id}`, { allowed_projects: [shop.id] });
+    const limited = await load({ name: 'Limited', key_prefix: 'LI' });
+    expect(limited.notes.join('\n')).toContain('git integration forge is limited to some projects here');
+    expect(limited.project?.git_provider).not.toBe('forge');
+    expect(db.repos.repos.getByName(limited.project!.id, 'workspace')).toMatchObject({
+      remote,
+      provider_access: false,
+    });
+    await ok('PATCH', `/integrations/${id}`, { enabled: false });
+    const off = await load({ name: 'Off', key_prefix: 'OF' });
+    expect(off.notes.join('\n')).toContain('git integration forge is disabled here');
+    expect(off.project?.git_provider).not.toBe('forge');
   });
 
   it('a master set up without a git server goes back to none', async () => {
