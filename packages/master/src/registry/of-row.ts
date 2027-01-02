@@ -31,7 +31,7 @@ import { harborProject } from './harbor-adapter.js';
 
 export type RegistryRow = Pick<
   IntegrationRow,
-  'source' | 'provider' | 'migrated_table' | 'migrated_key' | 'kinds' | 'url' | 'auth' | 'settings'
+  'name' | 'source' | 'provider' | 'kinds' | 'url' | 'auth' | 'settings'
 >;
 
 /** The registry setting a row means (null = the kind's default: the provider's owner, the token's user, …). */
@@ -99,10 +99,10 @@ export function registryOfRow(row: RegistryRow | null): RegistrySetting | undefi
   if (row.provider === 'vibemachine' && row.kinds.includes('registry')) {
     return { ...NO_REGISTRY, kind: 'builtin', url: row.url, namespace: str(row.settings.namespace) };
   }
-  if (row.migrated_table === 'git_providers' && row.provider === 'gitea') {
+  if (row.provider === 'gitea' && row.kinds.includes('git')) {
     return {
       kind: 'gitea',
-      provider: row.migrated_key,
+      provider: row.name,
       url: null,
       namespace: str(row.settings.registry_namespace),
       username: row.auth.username,

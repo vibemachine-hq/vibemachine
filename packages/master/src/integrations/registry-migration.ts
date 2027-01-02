@@ -21,6 +21,7 @@
  * any more and would delete them otherwise. Idempotent: a rerun updates the same rows to the same values; once the
  * sweep dropped the keys it finds nothing to move.
  */
+import { gitHostName } from './git-host.js';
 import type { JsonObject } from '@vibem/shared';
 import { like, or, eq } from 'drizzle-orm';
 import type { MasterDatabase } from '../db/index.js';
@@ -239,14 +240,11 @@ export function migrateRegistry(db: MasterDatabase): RegistryMigrationReport {
   };
 
   const giteaRow = (provider: string | null): IntegrationRow | undefined => {
-    const providers = repos.gitProviders.list();
-    const entry = provider
-      ? providers.find((p) => p.name === provider)
-      : (providers.find((p) => p.is_default && p.kind === 'gitea') ?? providers.find((p) => p.kind === 'gitea'));
-    if (!entry || entry.kind !== 'gitea') return undefined;
-    return repos.integrations
-      .list()
-      .find((r) => r.migrated_table === 'git_providers' && r.migrated_key === entry.name && r.provider === 'gitea');
+    const hosts = repos.integrations.list().filter((r) => r.provider === 'gitea' && gitHostName(r));
+    if (provider) return hosts.find((r) => r.name === provider);
+    const roles = (repos.config.get()?.data as { integrations?: { roles?: { repo_host?: unknown } } } | undefined)
+      ?.integrations?.roles;
+    return hosts.find((r) => r.name === roles?.repo_host) ?? hosts[0];
   };
 
   /** The role a layer's registry gives; `project` undefined = the global layer (its values go onto shared rows). */
@@ -294,7 +292,7 @@ export function migrateRegistry(db: MasterDatabase): RegistryMigrationReport {
         return git.name;
       }
       const shared = registryOfRow(repos.integrations.get(git.id) ?? git);
-      const ownValues = { ...r, provider: git.migrated_key };
+      const ownValues = { ...r, provider: git.name };
       const sharedValues = shared && {
         ...shared,
         namespace: shared.namespace ?? str(git.settings.owner),
@@ -315,7 +313,7 @@ export function migrateRegistry(db: MasterDatabase): RegistryMigrationReport {
           secret: r.secret,
           extra: r.pull_secret ? { pull_secret: r.pull_secret } : {},
         },
-        settings: { git_provider: git.migrated_key!, ...(r.namespace ? { namespace: r.namespace } : {}) },
+        settings: { git_provider: git.name, ...(r.namespace ? { namespace: r.namespace } : {}) },
         allowed_projects: [project.id],
       });
     }
