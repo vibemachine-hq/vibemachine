@@ -1241,6 +1241,9 @@ export const controllerChats = sqliteTable(
   (t) => [index('controller_chats_project_idx').on(t.project_id)],
 );
 
+/** `in_turn`: the running turn was started with it; it waits again if that turn fails (VM-3171). Not in the API. */
+export type StoredEventMessage = ControllerEventMessage & { in_turn?: true };
+
 /**
  * Requests from runs to a controller (task VM-3159): cards of its chat, and their queue. Only the main chat gets them.
  */
@@ -1262,7 +1265,7 @@ export const controllerEvents = sqliteTable(
     tell_owner: bool('tell_owner').notNull().default(false),
     inbox_item_id: text('inbox_item_id'),
     diagnosis_id: text('diagnosis_id'),
-    thread: json<ControllerEventMessage[]>('thread').notNull(),
+    thread: json<StoredEventMessage[]>('thread').notNull(),
     run_ids: json<string[]>('run_ids').notNull(),
     created_at: text('created_at').notNull(),
     started_at: text('started_at'),

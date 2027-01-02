@@ -139,6 +139,9 @@ export const CONFIG_SHAPE: ConfigShape = {
       },
       "test_verification": true
     },
+    "test": {
+      "test_verification": true
+    },
     "design": {
       "write_paths": true,
       "max_tasks": true,

@@ -24,6 +24,8 @@ let shop: Project;
 let sent: { kind: 'start' | 'input' | 'resume'; run: string; text: string }[];
 /** Items given or put to the owner: what pushes. */
 let asked: string[];
+/** Runs while the node is asked to wake the session, before it says yes. */
+let waking: ((run: Run) => void) | undefined;
 
 /** A master process on the database: a second one is the master after a restart. */
 function master(): void {
@@ -37,7 +39,10 @@ function master(): void {
     stop: async () => true,
     input: async (r: Run, text: string) => void sent.push({ kind: 'input', run: r.id, text }),
     takeover: async () => true,
-    resume: async (r: Run, text: string) => void sent.push({ kind: 'resume', run: r.id, text }),
+    resume: async (r: Run, text: string) => {
+      sent.push({ kind: 'resume', run: r.id, text });
+      waking?.(r);
+    },
   } as unknown as RunDispatcher);
   const runs = svc;
   const { inbox } = mdb.repos;
@@ -87,6 +92,7 @@ beforeEach(() => {
   shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
   sent = [];
   asked = [];
+  waking = undefined;
   master();
 });
 afterEach(() => {
@@ -230,6 +236,175 @@ describe('requests from runs (VM-3159)', () => {
     expect(card(id)).toMatchObject({ state: 'done', tell_owner: true, note: 'Limit raised.' });
     expect(mdb.repos.inbox.get(card(id).inbox_item_id!)!.status).toBe('resolved');
     expect(() => cards.update(id, { state: 'needs_you' }, undefined, 'owner')).toThrow(/note is required/);
+  });
+
+  it.each(['done', 'declined'] as const)(
+    'a card marked %s while it waits is not delivered, unless the owner wrote in its thread (VM-3168)',
+    async (state) => {
+      const run = await session();
+      const open = async (title: string) => {
+        await cards.open(shop, { kind: 'follow_up', source: 'Follow-up', title, text: title });
+        return all().find((c) => c.title === title)!.id;
+      };
+      await open('First');
+      const closed = await open('Second');
+      const discussed = await open('Third');
+      cards.say(discussed, { text: 'Is it still needed?' }, undefined, 'owner');
+      for (const id of [closed, discussed]) cards.update(id, { state }, undefined, `controller:${shop.id}`);
+      expect(card(closed)).toMatchObject({ state, queued: false });
+      ev(run, working, done);
+      await settle();
+      expect(sent).toHaveLength(2);
+      expect(sent[1]!.text).toContain('Is it still needed?');
+      ev(run, working, done);
+      await settle();
+      expect(sent).toHaveLength(2);
+      expect(card(closed)).toMatchObject({ state, started_at: null });
+      expect(card(discussed)).toMatchObject({ state, queued: false });
+    },
+  );
+
+  describe.each(['before', 'after'] as const)('a wake-up that fails %s the node took the message (VM-3170)', (when) => {
+    const close = {
+      answered: (r: { item: InboxItem }) => answered(r.item, 'declined', 'owner'),
+      marked: (r: { item: InboxItem; id: string }) => {
+        mdb.repos.inbox.update(r.item.id, { status: 'resolved' });
+        cards.update(r.id, { state: 'declined' }, undefined, 'owner');
+      },
+      open: () => undefined,
+    };
+    it.each(['answered', 'marked', 'open'] as const)('card %s meanwhile', async (how) => {
+      const run = await session();
+      svc.idle(stored(run.id), 'waiting', 'node');
+      const fail = () => {
+        const { id, inbox_item_id } = all()[0]!;
+        close[how]({ item: mdb.repos.inbox.get(inbox_item_id!)!, id });
+        svc.idle(stored(run.id), 'the session did not wake', 'node', { wake: 'failed' });
+      };
+      if (when === 'before') waking = fail;
+      const r = await request('Merge it');
+      if (when === 'after') fail();
+      waking = undefined;
+      await settle();
+      const expected = how === 'open' ? { state: 'new', queued: true } : { state: 'declined', queued: false };
+      expect(card(r.id)).toMatchObject({ ...expected, turn_run: null });
+      nowMs += 10 * 60_000;
+      await cards.sweep();
+      await settle();
+      expect(sent.filter((s) => s.text.includes('Merge it'))).toHaveLength(how === 'open' ? 2 : 1);
+    });
+  });
+
+  describe("the owner's message in a turn that fails is sent again (VM-3171)", () => {
+    const wrote = () => sent.filter((s) => s.text.includes('Is it safe?'));
+    const retry = async () => {
+      nowMs = Date.parse(RESET) + 60_000;
+      await cards.sweep();
+      await settle();
+    };
+    /** A card after its first turn, `declined` or left to the owner. */
+    async function handled(run: Run, state: 'declined' | 'needs_you') {
+      const r = await request('Merge it');
+      if (state === 'declined') answered(r.item, 'declined');
+      ev(run, working, done);
+      await settle();
+      expect(card(r.id).state).toBe(state);
+      return r;
+    }
+    const notWoken = (run: Run) => svc.idle(stored(run.id), 'did not wake', 'node', { wake: 'failed' });
+
+    it.each([
+      ['declined', 'wake'],
+      ['needs_you', 'wake'],
+      ['declined', 'limit'],
+      ['needs_you', 'limit'],
+      ['needs_you', 'ended'],
+    ] as const)('%s card, %s', async (state, how) => {
+      const run = await session();
+      const r = await handled(run, state);
+      if (how === 'wake') svc.idle(stored(run.id), 'waiting', 'node');
+      cards.say(r.id, { text: 'Is it safe?' }, undefined, 'owner');
+      await settle();
+      expect(wrote()).toHaveLength(1);
+      expect(card(r.id).state).toBe('in_work');
+      expect(cards.get(r.id, undefined).thread.at(-1)).not.toHaveProperty('in_turn');
+      if (how === 'wake') notWoken(run);
+      else if (how === 'limit') await limitTurn(run);
+      else {
+        mdb.repos.runs.update(run.id, { status: 'failed' } as never);
+        cards.over(run.id);
+      }
+      expect(card(r.id)).toMatchObject({ state, queued: true });
+      expect(card(r.id).thread.at(-1)).toMatchObject({ text: 'Is it safe?', waiting: true });
+      await retry();
+      expect(wrote()).toHaveLength(2);
+      expect(wrote()[1]!.text).toContain('The owner wrote in the thread of "Merge it"');
+      const now = runs(stored(card(r.id).turn_run!));
+      ev(now, { kind: 'text', text: 'Yes.' }, done);
+      await settle();
+      expect(card(r.id)).toMatchObject({ state, queued: false });
+      expect(card(r.id).thread.at(-1)!.text).toBe('Yes.');
+      expect(card(r.id).thread.some((m) => m.waiting || m.in_turn)).toBe(false);
+      await retry();
+      expect(wrote()).toHaveLength(2);
+    });
+
+    it('also on a card closed before the wake-up failed, and with what the owner wrote after it', async () => {
+      const run = await session();
+      const r = await handled(run, 'needs_you');
+      svc.idle(stored(run.id), 'waiting', 'node');
+      cards.say(r.id, { text: 'Is it safe?' }, undefined, 'owner');
+      await settle();
+      cards.say(r.id, { text: 'And fast?' }, undefined, 'owner');
+      answered(mdb.repos.inbox.get(r.item.id)!, 'declined', 'owner');
+      notWoken(run);
+      expect(card(r.id)).toMatchObject({ state: 'declined', queued: true, turn_run: null });
+      await retry();
+      expect(wrote()).toHaveLength(2);
+      expect(wrote()[1]!.text).toContain('And fast?');
+      expect(card(r.id).back_to).toBe('declined');
+    });
+
+    it.each([
+      ['a message', 'failed'],
+      ['a message', 'interrupted'],
+      ['a first request', 'failed'],
+      ['a first request', 'interrupted'],
+    ] as const)('also when the master restarted during the wake-up: %s, %s (VM-3173)', async (what, wake) => {
+      const run = await session();
+      const first = what === 'a first request';
+      const before = first ? null : await handled(run, 'needs_you');
+      svc.idle(stored(run.id), 'waiting', 'node');
+      const r = before ?? (await request('Is it safe?'));
+      if (!first) cards.say(r.id, { text: 'Is it safe?' }, undefined, 'owner');
+      await settle();
+      expect(wrote()).toHaveLength(1);
+      expect(card(r.id)).toMatchObject({ state: 'in_work', turn_run: run.id });
+      master();
+      await settle();
+      svc.idle(stored(run.id), 'did not wake', 'node', { wake });
+      await cards.sweep();
+      await settle();
+      expect(card(r.id)).toMatchObject({ state: first ? 'new' : 'needs_you', queued: true, turn_run: null });
+      expect(wrote()).toHaveLength(1);
+      await retry();
+      expect(wrote()).toHaveLength(2);
+      ev(runs(stored(card(r.id).turn_run!)), { kind: 'text', text: 'Yes.' }, done);
+      await settle();
+      expect(card(r.id)).toMatchObject({ state: 'needs_you', queued: false });
+      await retry();
+      expect(wrote()).toHaveLength(2);
+    });
+
+    it('with the request when its first turn failed', async () => {
+      const run = await session();
+      const r = await request('Merge it');
+      await limitTurn(run);
+      cards.say(r.id, { text: 'Is it safe?' }, undefined, 'owner');
+      await retry();
+      expect(wrote().at(-1)!.text).toContain('The owner adds: Is it safe?');
+      expect(wrote().at(-1)!.text).toMatch(/^\[Request from a run · card \w+\] Merge it/);
+    });
   });
 
   it('a usage limit gives it back; after the reset it goes again, once', async () => {

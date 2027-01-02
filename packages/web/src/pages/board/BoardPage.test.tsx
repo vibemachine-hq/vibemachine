@@ -719,6 +719,28 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
     expect(html).toMatch(/data-testid="task-run-wait">task SH-2 waits: account claude-b/);
   });
 
+  it('a task in review: the done button says it skips the test run, and why it still waits for one shows (VM-3175)', () => {
+    const page = (over: Partial<Task>) => {
+      const t2 = { ...tasks[1]!, status: 'review' as const, ...over };
+      return render(
+        '/projects/shop/tasks/SH-2',
+        client((c) => {
+          c.setQueryData(taskKey('SH-2'), t2);
+          c.setQueryData(taskRunsKey(t2.id), []);
+          c.setQueryData(taskInboxKey(t2.id), []);
+        }),
+        <TaskPage project={project} taskRef="SH-2" />,
+      );
+    };
+    const html = page({ test_run_reason: 'run 01J changed more than documents: code:src/a.ts' });
+    expect(html).toContain('>Done without test<');
+    expect(html).not.toContain('>Mark done<');
+    expect(html).toMatch(/data-testid="task-test-run-reason">.*changed more than documents: code:src\/a\.ts/);
+    expect(page({})).not.toContain('task-test-run-reason');
+    // A design waits for its own review, not for a test run.
+    expect(page({ type: 'design' })).toContain('>Mark done<');
+  });
+
   it('an unknown task is an empty state with a way back to the board', () => {
     const html = render('/projects/shop/tasks/SH-404', client(), <TaskPage project={project} taskRef="SH-404" />);
     expect(html).toContain('SH-404');

@@ -103,6 +103,86 @@ describe('document-only review (VM-2736)', () => {
     expect(review(t).status).toBe('review');
   });
 
+  it('a test task (a measurement) closes the same way; with its setting on, or a path outside, it is tested (VM-3175)', () => {
+    const closed = add({ type: 'test' });
+    endedRun(closed, [DOC]);
+    expect(review(closed).status).toBe('done');
+    const event = mdb.repos.events.list({ type: 'task.updated' }).find((e) => e.summary?.includes('→ done'));
+    expect(event?.data).toMatchObject({ note: expect.stringContaining('task_types.test.test_verification') });
+    const code = add({ type: 'test' });
+    const run = endedRun(code, [DOC, 'src/a.ts']);
+    expect(docs.blocker(review(code))).toBe(`run ${run.id} changed more than documents: workspace:src/a.ts`);
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { task_types: { test: { test_verification: true } } },
+    } as never);
+    const tested = add({ type: 'test' });
+    endedRun(tested, [DOC]);
+    expect(review(tested).status).toBe('review');
+    expect(docs.blocker(mdb.repos.tasks.get(tested.id)!)).toBeNull(); // a test run is what the project wants
+  });
+
+  it('a run without commits before the one that merged the documents does not keep it in review (VM-3175)', () => {
+    const t = add({ type: 'test' });
+    const first = endedRun(t, []);
+    mdb.repos.runs.update(first.id, { commits: [], unstamp: ['landed_repos'] } as never);
+    endedRun(t, [DOC]);
+    expect(review(t).status).toBe('done');
+  });
+
+  it('if-needed on a task in review applies at once, or says why it stays (VM-3175)', () => {
+    const owner = { kind: 'owner', actor: 'owner' } as const;
+    const set = (t: Task) => {
+      tasks.update(mdb.repos.tasks.get(t.id)!, { test_verification: false }, owner);
+      return mdb.repos.tasks.get(t.id)!;
+    };
+    const t = add({ type: 'chore' });
+    endedRun(t, [DOC]);
+    expect(review(t).status).toBe('review');
+    expect(set(t).status).toBe('done');
+
+    const cases: [Partial<Task>, string[] | null, Partial<Run['stamps']>, string][] = [
+      [{}, ['src/a.ts'], {}, 'more than documents: workspace:src/a.ts'],
+      [{}, null, {}, 'is not fully known'],
+      [{}, [DOC], { landed_repos: [] }, 'is not merged yet'],
+      [{ verification: 'open the page' }, [DOC], {}, 'extra checks'],
+    ];
+    for (const [over, paths, stamps, why] of cases) {
+      const other = add({ type: 'chore', ...over });
+      endedRun(other, paths, stamps);
+      review(other);
+      const after = set(other);
+      expect(after.status, why).toBe('review');
+      expect(docs.blocker(after)).toContain(why);
+    }
+    const nobody = add({ type: 'chore' });
+    review(nobody);
+    expect(docs.blocker(set(nobody))).toContain('no run is known');
+  });
+
+  it.each(['queued', 'running'] as const)(
+    'a %s test run: an automatic close waits for it, the choice does not',
+    (status) => {
+      const t = add({ type: 'chore' });
+      endedRun(t, [DOC]);
+      review(t);
+      const test = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'test',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        task_ids: [t.id],
+      } as never);
+      mdb.repos.runs.update(test.id, { status } as never);
+      mdb.repos.tasks.update(t.id, { test_verification: false });
+      docs.close(t.id);
+      expect(docs.blocker(mdb.repos.tasks.get(t.id)!)).toContain(`test run ${test.id} (${status})`);
+      tasks.update(mdb.repos.tasks.get(t.id)!, { test_verification: null }, { kind: 'owner', actor: 'owner' });
+      tasks.update(mdb.repos.tasks.get(t.id)!, { test_verification: false }, { kind: 'owner', actor: 'owner' });
+      expect(mdb.repos.tasks.get(t.id)!.status).toBe('done');
+    },
+  );
+
   it('waits for the run-end merge of a research run, then closes', () => {
     const t = add();
     const run = endedRun(t, [DOC], { landed_repos: [] });

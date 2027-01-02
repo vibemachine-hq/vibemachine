@@ -435,6 +435,27 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
       expect(w.problems, 'controller-history: errors').toEqual([]);
     },
   );
+  await part(page, 'requests from runs are cards with their own thread, grouped and filtered (VM-3159)', async () => {
+    const w = watch(page);
+    await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/controller`);
+    await settle(page);
+    const group = page.getByTestId('worker-events');
+    const handled = group.getByRole('button', { name: /6 requests handled/ });
+    await expect(handled).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByText('1 284 rows')).toBeVisible(); // what the owner asked for stands in the conversation
+    await expect(page.getByText('A network error; restarted.')).toHaveCount(0);
+    await handled.click();
+    const card = group.getByTestId('worker-event').filter({ hasText: 'npm registry timed out' });
+    await card.getByRole('button').first().click();
+    await expect(card.getByRole('list', { name: 'Thread' })).toContainText('A network error; restarted.');
+    await expect(card.getByRole('textbox', { name: /^Write in the thread/ })).toBeVisible();
+    await check(page, w, info, 'controller-worker-events');
+    await page.getByRole('button', { name: 'Session actions' }).click();
+    await page.getByRole('menuitem', { name: 'Show only my conversation' }).click();
+    await expect(group).toHaveCount(0);
+    await expect(page.getByText('1 284 rows')).toBeVisible();
+    expect(w.problems, 'controller-worker-events: errors').toEqual([]);
+  });
   await part(page, 'composer hint matches what Enter does on the device (VM-403)', async () => {
     const w = watch(page);
     const phone = info.project.name === 'phone';

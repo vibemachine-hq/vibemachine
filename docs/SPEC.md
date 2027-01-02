@@ -970,14 +970,22 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   `ready` with a rejection note and `attempts+1`. Projects may switch this off (`require_test_verification: false`):
   then a dev run's `review` applies the verification at once — `done`, or `verified` + approval with `owner_review`
   (task 51).
-- **Document-only work closes without a test run** (VM-2736): a `research` task
-  (`task_types.research.test_verification: false`, the default), or a task of another type with
-  `test_verification: false` (`true` = always a test run, null = by type), goes from review to `done` (`verified` with
+- **Document-only work closes without a test run** (VM-2736): a `research` or `test` task
+  (`task_types.<type>.test_verification: false`, the default; `test` since VM-3175: a measurement is not repeated), or
+  a task of another type with `test_verification: false` (`true` = always a test run, null = by type), goes from review to `done` (`verified` with
   `owner_review`) once every run that worked on it changed only `task_types.research.write_paths` and its work is on
   the merge branch: at review when that merged it, else after the run-end merge. The note `No test run: …` in its
   history says why. A path outside, a run whose changes are not known (lost, failed push, no path list, from before
   VM-2736), unmerged work, or extra checks (`verification`) on the task mean a normal test run. Runs keep what they
   changed in `stamps.doc_changes` and `stamps.landed_repos`.
+  Changing the task's choice (or its type or extra checks) in review applies at once (VM-3175), also when a test run has
+  the task already; otherwise a test run that has it answers. A task that does not qualify says why
+  (`test_run_reason` of `GET /tasks/:id`): on its page and in `vibem task show|set`.
+- **Done without a test run** (VM-3175): the owner or a controller marks a task in review done (**Done without test** on the task page,
+  `vibem task done <KEY>`), whatever its runs changed. Its history says `No test run: closed by <who>`. A test run not
+  running yet drops the task; a running one is not stopped but told to start no further check, clean up what it started
+  (processes, mounts, settings, test copies, containers), give back its test devices and go on or end. A status set
+  directly tells it the same.
 - `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
 - The owner or a controller moves a `ready` task back to `backlog` with `unready` (task 542; on the board: drag it
   below the To do column's backlog divider); runs cannot.
@@ -2063,6 +2071,7 @@ task_types:
               guards: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50,
                         self_raise_max: 50 },
               test_verification: false }   # VM-2736: no test run when only write_paths changed
+  test:     { test_verification: false }   # VM-3175: the same for test tasks, by research.write_paths; no other rules
   design:   { write_paths: ["docs/design/**"], max_tasks: 3, guards: { …, self_raise_max: null },
               approval: owner, concurrency: 1, variants: [] }
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
@@ -4162,8 +4171,9 @@ event's `data.placement`.
   away; tried again every 30 s, less often after failures), `delivered`, then `read` once the session went on after it
   or fetched the answer itself. It is delivered exactly once over a master restart, a usage limit and a lost session: a
   repeated send has the same message id, which the CLI runs once; what a session did not read before its limit or its
-  end goes to the next one, marked as sent again. An answer the session refuses at once stays answerable. The session
-  may report what came of any answer (`vibem chat result <id> result applied|failed|skipped -m "<line>"`). The
+  end goes to the next one, marked as sent again. An answer whose session does not wake waits and is sent again after
+  5 minutes, also when the master restarted between the wake-up and its failure (VM-3174). An answer the session refuses
+  at once stays answerable. The session may report what came of any answer (`vibem chat result <id> result applied|failed|skipped -m "<line>"`). The
   message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150). A chat
   (controller chat, chats) shows the answer **on the request's card** only (VM-3158): the choice, the owner's note, the
   reported result (a plan's per item) and `waiting`, `delivered <time>` or `read by the controller <time>`; no message and
@@ -4203,7 +4213,11 @@ event's `data.placement`.
   turn ends is the owner's (`needs_you`), an owner check stays with the controller until its deadline. Until then the
   item is `handled_by` the controller: it pushes nothing and is not in "Needs you". An event without an item that needs
   the owner gets one; its answer goes into the thread. A usage limit or an ended session puts the event back in the
-  queue; after three failed turns it is the owner's.
+  queue; after three failed turns it is the owner's. One closed (`done`, `declined`) while it still waits is not
+  delivered, unless a message of the owner waits in its thread (VM-3168); a wake-up of the session that fails after the
+  close does not reopen it (VM-3170). The owner's messages a turn was started with wait again when its session does not
+  wake or the turn fails, and are sent again as such (with the request itself while no turn on it has ended; VM-3171),
+  also when the master restarted between the wake-up and its failure (VM-3173).
   In the chat each is a compact card (who asks, title, state, outcome) where the controller got it; its turns leave the
   conversation and show in the card, folded: the request, the thread with a box for the owner, the controller's work.
   Neighbouring cards that need nothing are one row ("6 requests handled"). A `needs_you` card stands on its own, open,

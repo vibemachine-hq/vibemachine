@@ -295,8 +295,8 @@ export const Task = named(
     verification: z.string().nullable().optional(),
     /**
      * Whether the task needs a test run when its runs changed only documents (VM-2736): false = it closes at review
-     * without one, true = always a test run, null = by its type (`task_types.research.test_verification`; other types
-     * always). A change outside `task_types.research.write_paths` gets a test run whatever it says.
+     * without one, true = always a test run, null = by its type (`task_types.research|test.test_verification`;
+     * other types always). A change outside `task_types.research.write_paths` gets a test run whatever it says.
      */
     test_verification: z.boolean().nullable().optional(),
     /**
@@ -313,6 +313,11 @@ export const Task = named(
     paths: z.array(z.string()).optional(),
     /** The open lane the task is in (VM-1046): only on `GET /tasks/:id` and the create answer; absent when none. */
     lane: TaskLane.optional(),
+    /**
+     * Why a task in review that needs no test run for documents alone still waits for one (VM-3175): only on
+     * `GET /tasks/:id` and the answer to a change of `test_verification`; absent when there is nothing to explain.
+     */
+    test_run_reason: z.string().optional(),
   }),
   'A backlog task (SPEC §4.3)',
 );
@@ -819,6 +824,7 @@ export const TaskCard = named(
     paths: true,
     pre_gate: true,
     lane: true,
+    test_run_reason: true,
   }),
   'A task without its long texts, for boards and pickers',
 );

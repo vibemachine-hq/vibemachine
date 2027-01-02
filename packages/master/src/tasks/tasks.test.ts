@@ -667,6 +667,55 @@ describe('owner and controllers edit tasks freely (task VM-344)', () => {
     }
   });
 
+  it('the owner closes a task in review without a test run: a running one cleans up first, a queued one drops it (VM-3175)', async () => {
+    const steered: [string, string][] = [];
+    const spy = vi.spyOn(RunService.prototype, 'steer').mockImplementation(async (r, text) => {
+      steered.push([r.id, text]);
+      return r;
+    });
+    const settled = () => new Promise((resolve) => setImmediate(resolve));
+    try {
+      const t = await add({ title: 'Measure the sound', type: 'test' });
+      const builder = run('dev', 'running', [t.id]);
+      await act(t.key, 'start');
+      await act(t.key, 'review');
+      const testing = run('test', 'running', [t.id]);
+      const queued = run('test', 'queued', [t.id]);
+      await settled();
+      steered.length = 0;
+      const r = await act(t.key, 'done', owner, 'measured on the device already');
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      await settled();
+      expect(mdb.repos.tasks.get(t.id)?.status).toBe('done');
+      const closing = events()
+        .filter((e) => e.task_id === t.id && (e.data as { action?: string }).action === 'done')
+        .at(-1);
+      expect(closing).toMatchObject({
+        actor: 'owner',
+        summary: `${t.key}: review → done (done) — No test run: closed by owner: measured on the device already`,
+      });
+      // Only the test run is told, and told to put the device back before it ends; nothing stops it.
+      expect(steered.map(([id]) => id)).toEqual([testing.id]);
+      expect(steered[0]![1]).toMatch(/clean up what you started[^]*`vibem test-device release <name>`[^]*and end\.$/);
+      expect(mdb.repos.runs.get(testing.id)?.status).toBe('running');
+      expect(mdb.repos.runs.get(queued.id)?.task_ids).toEqual([]);
+      expect(mdb.repos.runs.get(builder.id)?.task_ids).toEqual([t.id]);
+
+      // A status set directly says the same to the test run.
+      const other = await add({ title: 'Measure the light', type: 'test' });
+      await setStatus(other.key, 'review', 'measured, waiting for a test run', ctl());
+      const second = run('test', 'running', [other.id]);
+      await settled();
+      steered.length = 0;
+      await setStatus(other.key, 'done', 'no second measurement needed', ctl());
+      await settled();
+      expect(steered.map(([id]) => id)).toEqual([second.id]);
+      expect(steered[0]![1]).toContain('vibem test-device release');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('a type change hands the task back to the mode that takes it now (VM-1596/VM-1617)', async () => {
     const steered: [string, string][] = [];
     const spy = vi.spyOn(RunService.prototype, 'steer').mockImplementation(async (r, text) => {

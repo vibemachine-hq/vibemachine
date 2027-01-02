@@ -367,7 +367,7 @@ function TranscriptToolbar({
           aria-label="Show"
           value={filter}
           onChange={(e) => setFilter(e.target.value as TranscriptFilter)}
-          className="h-8 w-28 shrink-0 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx max-md:h-11 @4xl:hidden"
+          className="h-8 min-w-28 shrink-0 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx [field-sizing:content] max-md:h-11 @4xl:hidden"
         >
           {filters.map((f) => (
             <option key={f.id} value={f.id}>{`${f.label} ${counts[f.id]}`}</option>

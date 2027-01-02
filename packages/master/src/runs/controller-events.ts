@@ -13,9 +13,7 @@
  */
 import type {
   ControllerEvent,
-  ControllerEventMessage,
   ControllerEventSay,
-  ControllerEventState,
   ControllerEventUpdate,
   Diagnosis,
   InboxItem,
@@ -31,6 +29,7 @@ import {
   type ControllerEventPatch,
   type ControllerEventRow,
 } from '../db/repositories/controller-events.js';
+import type { StoredEventMessage } from '../db/schema.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import { answerSummary } from '../inbox/service.js';
@@ -45,7 +44,6 @@ const RETRY_MS = 30_000;
 /** With a known limit it is looked at this often: another account may become free before the reset. */
 const LIMIT_RETRY_MS = 5 * 60_000;
 const REPLY_MAX = 8_000;
-const SETTLED: ReadonlySet<ControllerEventState> = new Set(['done', 'declined', 'needs_you']);
 
 /** The controller takes the event later: it stays queued. */
 export function eventWaits(why: string, limit: ControllerLimit | null = null): HttpError {
@@ -62,6 +60,11 @@ export function controllerEventOf(meta: Record<string, unknown> | undefined): st
   const id = meta?.['controller_event_id'];
   return typeof id === 'string' ? id : null;
 }
+
+/** The owner's messages a turn was started with: they wait again, or are dealt with. */
+const unread = (thread: readonly StoredEventMessage[]): StoredEventMessage[] =>
+  thread.map(({ in_turn, ...m }) => (in_turn ? { ...m, waiting: true } : m));
+const read = (thread: readonly StoredEventMessage[]): StoredEventMessage[] => thread.map(({ in_turn: _i, ...m }) => m);
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -150,7 +153,7 @@ export class ControllerEvents {
     return this.store.update(row.id, patch) ?? row;
   }
 
-  private said(row: ControllerEventRow, by: string, text: string, waiting = false): ControllerEventMessage[] {
+  private said(row: ControllerEventRow, by: string, text: string, waiting = false): StoredEventMessage[] {
     const current = this.store.get(row.id) ?? row;
     return [
       ...current.thread,
@@ -257,7 +260,7 @@ export class ControllerEvents {
     }
   }
 
-  /** What the controller gets: the event the first time, then what the owner wrote in its thread. */
+  /** What the controller gets: the event until a turn on it ended, then what the owner wrote in its thread. */
   private message(row: ControllerEventRow): string {
     const owner = row.thread.filter((m) => m.waiting);
     const close =
@@ -268,7 +271,7 @@ export class ControllerEvents {
       `working ${row.id} -m "<what you wait for>"\`.`;
     const again =
       row.failures > 0 ? '(You may have seen this in a turn that failed; parts may be done already.)\n' : '';
-    if (!row.started_at || owner.length === 0) {
+    if (row.state === 'new' || !row.started_at || owner.length === 0) {
       const added = owner.map((m) => `\n\nThe owner adds: ${m.text}`).join('');
       return `[Request from a run · card ${row.id}] ${row.title}\n${again}\n${row.text}${added}\n\n${close}`;
     }
@@ -297,26 +300,35 @@ export class ControllerEvents {
       queued: false,
       turn_run: runId,
       state: 'in_work',
-      back_to: SETTLED.has(row.state) || row.back_to === 'in_work' ? row.state : null,
+      back_to: row.state === 'new' ? null : row.state,
       started_at: row.started_at ?? this.iso(),
       run_ids: [...row.run_ids.filter((r) => r !== runId), runId],
-      thread: row.thread.map(({ waiting: _w, ...m }) => m),
+      thread: read(row.thread).map(({ waiting, ...m }) => (waiting ? { ...m, in_turn: true } : m)),
     });
     this.publish(updated, 'in work');
   }
 
   /** The message never reached the session, or its turn failed: the event waits again. */
   private requeue(row: ControllerEventRow, failed: boolean): void {
-    // Settled in that turn already: only the rest of the reply is lost.
-    if (row.turn_run && row.state !== 'in_work') {
-      this.settle(row.turn_run, true);
+    const settled = row.turn_run !== null && row.state !== 'in_work';
+    // Settled in that turn already: only the rest of the reply is lost. A turn that never began leaves the owner's
+    // message unread, also on a card closed meanwhile (VM-3171).
+    if (settled && (failed || !row.thread.some((m) => m.in_turn))) {
+      this.settle(row.turn_run!, true);
       return;
     }
     if (row.turn_run) this.turns.delete(row.turn_run);
     const failures = row.failures + (failed ? 1 : 0);
-    const back = this.set(row, { turn_run: null, queued: true, state: row.back_to ?? 'new', failures });
+    const back = this.set(row, {
+      turn_run: null,
+      queued: true,
+      state: settled ? row.state : (row.back_to ?? 'new'),
+      failures,
+      thread: unread(row.thread),
+    });
     if (failures >= MAX_FAILURES) {
-      this.needOwner(this.set(back, { queued: false }), 'The controller failed on it several times.', 'system');
+      const thread = back.thread.map(({ waiting: _w, ...m }) => m);
+      this.needOwner(this.set(back, { queued: false, thread }), 'The controller failed on it several times.', 'system');
       return;
     }
     this.notBefore.set(row.id, this.now() + (failed && failures > 1 ? RETRY_MS * 2 ** failures : 0));
@@ -324,11 +336,21 @@ export class ControllerEvents {
     this.later(row.project_id);
   }
 
+  /** The session did not wake with the event's message: it waits again, unless it was closed meanwhile (VM-3170). */
   missed(id: string): void {
     const row = this.store.get(id);
     if (!row) return;
-    if (!row.queued) this.requeue(row, false);
+    const closed = row.state === 'done' || row.state === 'declined';
+    if (closed && !row.queued && !row.turn_run) return;
+    // Queued in its turn: the owner wrote again after the message that did not arrive.
+    if (!row.queued || row.turn_run) this.requeue(row, false);
     this.notBefore.set(id, this.now() + LIMIT_RETRY_MS);
+  }
+
+  /** The session did not wake: the event its turn was to be about, known here also after a master restart (VM-3173). */
+  notWoken(runId: string): void {
+    const turn = this.turns.get(runId);
+    if (turn) this.missed(turn.id);
   }
 
   private later(projectId: string): void {
@@ -394,7 +416,7 @@ export class ControllerEvents {
     if (!turn || !row) return;
     const run = this.deps.repos.runs.get(runId) as Run | undefined;
     const reply = turn.reply.trim().slice(0, REPLY_MAX);
-    const thread = reply ? this.said(row, this.controllerActor(row, run), reply) : row.thread;
+    const thread = read(reply ? this.said(row, this.controllerActor(row, run), reply) : row.thread);
     let updated = this.set(row, { turn_run: null, thread, failures: 0 });
     if (updated.state === 'in_work') {
       const item = row.inbox_item_id ? this.deps.repos.inbox.get(row.inbox_item_id) : undefined;
@@ -448,7 +470,7 @@ export class ControllerEvents {
       const row = d?.id ? this.store.byDiagnosis(d.id) : undefined;
       if (!row || row.state === 'needs_you') return;
       const note = this.deps.repos.diagnoses.get(d!.id!)?.note ?? null;
-      this.finish(this.unqueued(row), 'done', note);
+      this.finish(row, 'done', note);
       return;
     }
     if (type !== 'inbox.answered' && type !== 'inbox.resolved' && type !== 'inbox.created') return;
@@ -467,14 +489,10 @@ export class ControllerEvents {
     }
     if (row.state === 'done' || row.state === 'declined') return;
     const said = item.answer ? answerSummary(item, item.answer) : null;
-    this.finish(this.unqueued(row), outcomeOf(item), said);
+    this.finish(row, outcomeOf(item), said);
   }
 
-  /** Closed by somebody before the controller got it: nothing is left to do, unless the owner wrote in its thread. */
-  private unqueued(row: ControllerEventRow): ControllerEventRow {
-    return !row.queued || row.thread.some((m) => m.waiting) ? row : this.set(row, { queued: false });
-  }
-
+  /** Closed before the controller got it: nothing is left to deliver, unless the owner wrote in its thread. */
   private finish(
     row: ControllerEventRow,
     state: 'done' | 'declined',
@@ -482,6 +500,7 @@ export class ControllerEvents {
     tell = false,
   ): ControllerEventRow {
     const updated = this.set(row, {
+      queued: row.queued && row.thread.some((m) => m.waiting),
       state,
       note: note?.trim().slice(0, 4000) || row.note,
       settled_at: this.iso(),

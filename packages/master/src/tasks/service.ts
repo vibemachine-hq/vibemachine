@@ -51,7 +51,7 @@ import {
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
-import { DOCUMENTS_ONLY_PREFIX } from './document-review.js';
+import { DOCUMENTS_ONLY_PREFIX as NO_TEST_RUN_PREFIX } from './document-review.js';
 import {
   DUPLICATE_NOTICE_KEEP,
   DUPLICATE_NOTICE_PREFIX,
@@ -2337,8 +2337,15 @@ export class TaskService {
           'no handoff or review any more) and take your next task with `vibem next`.'
         : 'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.';
     const what = to === 'deleted' ? `deleted ${task.key}` : `set ${task.key} from ${from} to ${to}`;
-    const text = `[VibeMachine] The ${by} ${what}: ${reason}\n${next}`;
+    // A test run may be in the middle of a check on a device (VM-3175): it puts everything back before it goes on.
+    const leaveTest =
+      'It needs no test run any more: start no further check and do not verify or reject it. First clean up what you ' +
+      'started for it: stop the app or game and the processes, undo mounts and settings, remove test copies, ' +
+      'containers and test machines. Then give back each test device you took (`vibem test-device release <name>`) and ' +
+      'take your next task with `vibem next`; without one, write your run summary and end.';
     for (const run of holders) {
+      const tells = run.mode === 'test' && !keep && to !== 'deleted' ? leaveTest : next;
+      const text = `[VibeMachine] The ${by} ${what}: ${reason}\n${tells}`;
       if (run.status === 'running') {
         const withdrawn = !claimIds(run).includes(task.id); // a reopen withdrew it already
         if (!keep && !withdrawn && !(to === 'review' && run.mode === 'test')) withdraw(this.repos, run, task.id);
@@ -2921,17 +2928,26 @@ export class TaskService {
       }) ?? task;
     const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
 
+    // The owner or a controller closes a task in review (VM-3175): no test run verifies it, which the history says, and
+    // the test runs that have it leave it.
+    const untested =
+      who.kind !== 'run' && from === 'review' && (updated.status === 'done' || updated.status === 'verified');
+    const testers = untested ? this.activeHolders(task).filter((r) => r.mode === 'test') : [];
+    const recorded =
+      untested && action === 'done' && this.kindOf(task.project_id, task.type) !== 'design'
+        ? `${NO_TEST_RUN_PREFIX}closed by ${who.actor}${note?.trim() ? `: ${note.trim()}` : ''}`
+        : note;
     // A verify without a browser check names its reason in the summary the Activity page shows (task VM-161).
     // So does one without a test run (VM-2736).
-    const reason = [NO_BROWSER_PREFIX, DOCUMENTS_ONLY_PREFIX].some((p) => note?.startsWith(p))
-      ? ` — ${note!.slice(0, 200)}`
+    const reason = [NO_BROWSER_PREFIX, NO_TEST_RUN_PREFIX].some((p) => recorded?.startsWith(p))
+      ? ` — ${recorded!.slice(0, 200)}`
       : '';
     const notice = duplicate ? created.find(isDuplicateNotice) : undefined;
     this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})${reason}`, {
       action,
       from,
       to: updated.status,
-      ...(note ? { note } : {}),
+      ...(recorded ? { note: recorded } : {}),
       // Audit of a duplicate cancel (tasks VM-885, VM-2826): what it duplicates and, for a run's, the owner's notice.
       ...(duplicate ? { duplicate_of: duplicate.key, notice_id: notice?.id ?? null } : {}),
       ...(opts.atDispatch ? { at_dispatch: true } : {}),
@@ -2953,6 +2969,18 @@ export class TaskService {
     if (steered.length && from !== updated.status && updated.status !== 'in_progress') {
       const why = note?.trim() || `${action} without a note`;
       this.steerHolders(updated, from, updated.status, why, who.kind === 'owner' ? 'owner' : 'controller', steered);
+    }
+    if (testers.length) {
+      const why = (recorded ?? action).slice(0, 500);
+      const by = who.kind === 'owner' ? 'owner' : 'controller';
+      this.steerHolders(
+        updated,
+        from,
+        updated.status,
+        why,
+        by,
+        testers.map((r) => r.id),
+      );
     }
     this.releaseHeld(updated, from, note, who);
     this.announceItems(task, updated, who, created, resolved);

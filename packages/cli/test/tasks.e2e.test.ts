@@ -237,6 +237,13 @@ describe('vibem task', () => {
     expect((await vibem(['task', 'set', k6, '--test-run', 'by-type'])).code).toBe(0);
     expect(await testRun()).toBeNull();
     expect((await vibem(['task', 'set', k6, '--test-run', 'never'])).code).not.toBe(0);
+    // VM-3175: in review the choice applies at once; a task that does not qualify says why, and `done` closes it.
+    expect((await vibem(['task', 'set', k6, '--status', 'review', '-m', 'measured on the device'])).code).toBe(0);
+    const chosen = await vibem(['task', 'set', k6, '--test-run', 'if-needed']);
+    expect(chosen.out.join('\n')).toContain('still waits for a test run: no run is known to have worked on it');
+    expect((await vibem(['task', 'show', k6])).out.join('\n')).toContain('waits for a test run: no run is known');
+    expect((await vibem(['task', 'done', k6, '-m', 'no second measurement'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).status).toBe('done');
     expect((await vibem(['task', 'rm', k6])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);

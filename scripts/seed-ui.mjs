@@ -17,6 +17,7 @@ import { loadMasterKey } from '../packages/master/dist/secrets/key.js';
 import { SecretVault } from '../packages/master/dist/secrets/vault.js';
 import { VERSION } from '../packages/shared/dist/constants.js';
 import { deflateSync } from 'node:zlib';
+import { addWorkerEvent, appendInput, appendTurn } from './seed-worker-events.mjs';
 
 const dir = process.argv[2];
 if (!dir) {
@@ -794,6 +795,51 @@ const shopController = controllerSession(
   const seq = transcripts.lastSeq(shopController.id) + 1;
   const at = new Date(Date.now() + seq * 1000).toISOString();
   transcripts.append(shopController.id, [{ seq, at, line, events: new ClaudeCodeAdapter().parse(line).slice(0, 64) }]);
+}
+// Requests from runs in a controller's chat (VM-3159): six handled ones in a row and one whose end the owner asked for.
+{
+  const session = run(long, 'controller', 'idle', 180, null, 6_000);
+  const at = (minAgo) => now - minAgo * 60_000;
+  appendInput(db, session, at(180), 'Import the meter readings of 2026 and tell me when they are in.', {
+    started: true,
+  });
+  appendTurn(transcripts, session.id, at(180), [
+    { type: 'text', text: 'Filed the import as a task; the next dev run takes it. I will tell you when it is in.' },
+  ]);
+  const request = (minAgo, e) => addWorkerEvent({ db, transcripts }, session, at(minAgo), e);
+  const asks = [
+    ['run_request', 'dev run 4F2K9Q', 'Move the tariff table before the import', 'done', 'Moved it up in lane A.'],
+    ['owner_check', 'test run 7HX2MD', 'Check the readings page on a phone', 'done', 'Checked at 390 px: it fits.'],
+    [
+      'diagnosis',
+      'VibeMachine',
+      'dev run 9QW3ZT failed: npm registry timed out',
+      'done',
+      'A network error; restarted.',
+    ],
+    ['run_request', 'dev run 9QW3ZT', 'Додати показники лічильників за грудень', 'done', 'Filed as a task.'],
+    [
+      'run_request',
+      'dev run 2MC8RV',
+      'Raise the time limit of dev runs to 8 hours',
+      'declined',
+      'Split the task instead.',
+    ],
+    ['guard_hold', 'dev run 2MC8RV', 'Paused at 40 files changed', 'done', 'Generated files; it goes on.'],
+  ];
+  asks.forEach(([kind, source, title, state, note], i) =>
+    request(150 - i * 10, { kind, source, title, state, note, text: `${title}. Please decide.`, reply: note }),
+  );
+  request(60, {
+    kind: 'follow_up',
+    source: 'VibeMachine',
+    title: 'Tell the owner when the import is merged',
+    text: 'The task of the import is merged.',
+    state: 'done',
+    note: 'The meter readings of 2026 are in: **1 284 rows**, none skipped.',
+    tell_owner: true,
+    reply: 'Checked the import and told the owner.',
+  });
 }
 controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
 // A second chat with the global controller (VM-2117): its own sleeping session beside the main chat's.

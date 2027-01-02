@@ -210,6 +210,8 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
           ? 'always'
           : 'if needed (none when only documents changed)',
     ],
+    // VM-3175: why a task in review waits for a test run although documents alone need none.
+    ['waits for a test run', t.test_run_reason],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['lane', t.lane ? laneText(t.lane) : undefined],
@@ -463,7 +465,7 @@ const ACTION_SUMMARY: Record<TaskAction, string> = {
   start: 'ready → in_progress',
   review: 'in_progress → review (dev claims done)',
   verify: 'review → done, or verified when owner review is on (test passed)',
-  done: 'mark done',
+  done: 'mark done; a task in review is done without a test run (a running one is told to clean up and leave it)',
   reject: 'back to ready with the note as handoff, attempts+1 (test failed)',
   block: 'block the task (the note becomes the inbox context)',
   reopen: 'back to ready',
@@ -1084,7 +1086,8 @@ export const taskCommands: Command[] = [
       if (reason) body.reason = reason;
       const t = await ctx.call('updateTask', { params: { id: key }, body: body as never });
       const route = body.type !== undefined ? await routeLines(ctx, t) : [];
-      ctx.print(t, () => [taskLine(t), ...route]);
+      const waits = t.test_run_reason ? [`still waits for a test run: ${t.test_run_reason}`] : [];
+      ctx.print(t, () => [taskLine(t), ...route, ...waits]);
     },
   },
   {

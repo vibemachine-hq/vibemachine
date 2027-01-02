@@ -1529,9 +1529,20 @@ export function drawerActions(task: Pick<Task, 'status' | 'owner_review'>): {
   return { shown, more: legal.filter((a) => !shown.includes(a)) };
 }
 
-/** An action's button text: simple mode says "Put on hold" for Block (VM-2180 drawer table). */
-export function actionLabel(a: TaskAction, mode: UiMode): string {
+/**
+ * An action's button text: simple mode says "Put on hold" for Block (VM-2180 drawer table); marking a task in review done
+ * skips its test run, and the button says so (VM-3175; a design waits for its own review, not for a test).
+ */
+export function actionLabel(a: TaskAction, mode: UiMode, task?: Pick<Task, 'status' | 'type'>): string {
+  if (a === 'done' && task?.status === 'review' && task.type !== 'design') return 'Done without test';
   return mode === 'simple' && a === 'block' ? 'Put on hold' : ACTION_LABEL[a];
+}
+
+/** A button's tooltip where its text is short: what Done without test skips (VM-3175). */
+export function actionHint(a: TaskAction, task: Pick<Task, 'status' | 'type'>): string | undefined {
+  return actionLabel(a, 'expert', task) === ACTION_LABEL.done || a !== 'done'
+    ? undefined
+    : 'Done without a test run; a test run working on it is told to clean up and leave it';
 }
 
 /** Title of the dialog an action opens: the words of its button (VM-2509). */

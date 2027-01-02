@@ -491,11 +491,21 @@ export function fakeSystemd(show: (unit: string, live: boolean) => Partial<Recor
 /** Commands of a node process that dies on `die()`: its calls never answer any more. */
 export function mortal(commands: HostCommands) {
   let dead = false;
+  let release!: () => void;
+  const released = new Promise<void>((r) => (release = r));
   return {
-    die: () => (dead = true),
+    die: () => void (dead = true),
+    /**
+     * Answers the calls held since the death, so what is left of the dead agent ends. Without it its output loop polls
+     * on in the reused test worker and its timers land on the fake clock of a later file (VM-3172).
+     */
+    bury: () => release(),
     commands: {
       spawn: (argv: readonly string[]) => commands.spawn(argv),
-      run: (argv: readonly string[]) => (dead ? new Promise<never>(() => undefined) : commands.run(argv)),
+      run: async (argv: readonly string[]) => {
+        if (dead) await released;
+        return commands.run(argv);
+      },
     } satisfies HostCommands,
   };
 }
