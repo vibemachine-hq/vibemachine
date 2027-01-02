@@ -933,7 +933,6 @@ export class RunExecutor {
       ],
       terminals,
       runs,
-      early: new Set(),
     };
     // Idle sessions need no runtime. One with run state too waits: its run may have died during a resumed turn.
     await this.keepIdleSessions((id) => !runs.has(id));
@@ -974,15 +973,8 @@ export class RunExecutor {
         // State files of older nodes do not say where the run ran: every runtime has to answer.
         (run.host === undefined ? settled(false) && settled(true) : settled(run.host)),
     );
-    for (const s of lost) {
-      work.runs.delete(s.run.id);
-      if (!settled(false)) work.early.add(s.run.id);
-    }
+    for (const s of lost) work.runs.delete(s.run.id);
     const terminals = settled(false) ? work.terminals.splice(0) : [];
-    // Host runs salvaged before Docker was there: the container for their uncommitted work can start now.
-    const again = settled(false)
-      ? states.filter(({ run: { id } }) => work.early.has(id) && this.salvageTimers.has(id) && !this.salvaging.has(id))
-      : [];
     if (last) {
       const left = new Set(work.runs);
       for (const s of lost) left.delete(s.run.id);
@@ -1019,7 +1011,7 @@ export class RunExecutor {
       if (mirrors?.length) this.opts.log?.(`removed ${mirrors.length} old repo mirror dir(s): ${mirrors.join(', ')}`);
     }
     for (const t of terminals) void this.salvageTerminal(t);
-    for (const s of [...lost, ...again]) void this.salvageRun(s);
+    for (const s of lost) void this.salvageRun(s);
     return reaped;
   }
 
@@ -1412,6 +1404,7 @@ export class RunExecutor {
         provider: run.provider,
         network: run.network,
         host: run.runtime === 'host',
+        ...(run.as_root ? { as_root: true } : {}),
         ...(run.git_identity ? { git_identity: run.git_identity } : {}),
       },
       ws,
@@ -1522,8 +1515,8 @@ export class RunExecutor {
   /**
    * Salvage of a run that died with the previous node process (task VM-155, owner decision 2026-11-30). The master is
    * asked first (`secrets.request` on the run). For a lost run it answers with fresh git credentials: its uncommitted
-   * work becomes a `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on
-   * the kept checkout, hooks off, never on the node — and the run branch of every writable repo with commits is pushed
+   * work becomes a `WIP from lost run <id>` commit per writable repo — on the kept checkout, hooks off, never in the
+   * node process ({@link commitLostWork}) — and the run branch of every writable repo with commits is pushed
    * (never forced). Only after the WIP commit and every push worked is the session dir removed and `run.salvaged`
    * reported; a failed push keeps the dir and the bookkeeping for another try ({@link salvageAgain}). So does a failed WIP commit
    * (VM-2256): the dir holds the only copy of the uncommitted work. What was committed is pushed all the same, and
@@ -1564,15 +1557,19 @@ export class RunExecutor {
   }
 
   /**
-   * Commits what a dead session left uncommitted as `WIP from lost run <id>` per writable repo, in a fresh network-less
-   * run-image container on its checkout, never on the node. Throws when anything could not be committed.
+   * Commits what a dead session left uncommitted as `WIP from lost run <id>` per writable repo, where the session ran:
+   * in a fresh network-less run-image container on its checkout, or for a host run in a unit of the host runtime as the
+   * run's user (VM-2897: its machine may have no Docker); never in the node process. Throws when anything could not be
+   * committed.
    */
   private async commitLostWork(run: RunState['run'], ws: PreparedWorkspace): Promise<void> {
     const id = run.id;
+    const host = run.host ? this.opts.hostRuntime : undefined;
     let handle: RuntimeHandle | undefined;
     try {
-      handle = await this.opts.runtime.start({
-        runId: id,
+      handle = await (host ?? this.opts.runtime).start({
+        // Units are named after the run: under the session's own name a later node process would re-adopt this one as it.
+        runId: host ? `${id}-commit` : id,
         image: this.opts.image,
         argv: ['sleep', 'infinity'],
         env: { ...ws.env, VIBEM_RUN_ID: id },
@@ -1586,7 +1583,7 @@ export class RunExecutor {
           run: id,
           ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
         }),
-        user: ws.user,
+        user: host && !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : ws.user,
         network: 'none',
       });
       const log = (msg: string) => this.opts.log?.(`run ${id}: ${msg}`);
@@ -5684,7 +5681,7 @@ interface RunState {
     memory_mb: number;
     /** Whether it is a host run (VM-2494); state files of older nodes do not say. */
     host?: boolean;
-  } & Partial<Pick<RunStart, 'provider' | 'network'>>;
+  } & Partial<Pick<RunStart, 'provider' | 'network' | 'as_root'>>;
   ws: PreparedWorkspace;
   /** Set while the run's Docker container runs and could be re-adopted by a later node process (VM-1661). */
   adopt?: AdoptState;
@@ -5819,8 +5816,6 @@ interface StartCleanUp {
   terminals: TerminalState[];
   /** Runs with a state file nobody has looked at yet. */
   runs: Set<string>;
-  /** Host runs salvaged while Docker did not answer. */
-  early: Set<string>;
 }
 
 /** How long a terminal whose salvage fails is kept (VM-2274), as long as the master lets a lost run be salvaged. */
