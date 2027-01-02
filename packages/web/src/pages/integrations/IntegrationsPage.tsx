@@ -10,7 +10,7 @@
  * `LegacyPanels.tsx`): git providers, the registry setting, notification channels, accounts and the MCP catalog moved
  * here from Settings and `/accounts`; their cards then list only the integrations not mirrored from those records.
  */
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
   ConfigDocument,
   Integration,
@@ -40,7 +40,7 @@ import { Button, Dialog, Toggle } from '../controls.js';
 import { RowMenu } from '../automations/AutomationRow.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { AddAccountDialog } from '../AccountAdd.js';
-import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
+import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, useGitProviders } from '../../ui/git.js';
 import { AddHeader } from './AddHeader.js';
 import { EventsRows } from './EventsRows.js';
 import { LegacyPanel } from './LegacyPanels.js';
@@ -134,6 +134,12 @@ export function ProviderTokenHelp({ choice, url }: { choice: ProviderChoice; url
 
 const field = INPUT;
 
+/** An integration can be a git host (VM-3178): the list of hosts and the default are read again with it. */
+function refreshGit(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
+  void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
+}
+
 /** The roles of every project (who uses an integration): one left out would show as not using it (VM-2688). */
 function useProjectRoles(projects: readonly Project[]) {
   return useQueries({
@@ -181,7 +187,11 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   const [addingAccount, setAddingAccount] = useState(false);
   const add = () => (tab.path === 'ai' ? setAddingAccount(true) : setEditing({ entry: null }));
   const all = q.data ?? [];
-  const shown = cardsFor(tab, all);
+  // Git: the hosts are rows of the list; until it is read nothing else shows, a host must not appear twice (VM-3178).
+  const hosts = useGitProviders(tab.path === 'git');
+  const hostIds = new Set(hosts.data?.flatMap((g) => g.integration ?? []));
+  const shown = tab.path === 'git' && !hosts.data && !hosts.isError ? [] : cardsFor(tab, all, hostIds);
+  const [removing, setRemoving] = useState<Integration | null>(null);
   const panel = PANEL_TABS.has(tab.path);
   const counts = Object.fromEntries(
     INTEGRATION_TABS.map((t) => [t.path, all.filter((i) => i.kinds.includes(t.kind)).length]),
@@ -213,7 +223,13 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
       {/* The MCP catalog brings the same header with its own menu and first step (VM-1087, VM-2784). */}
       {tab.path === 'mcp' || blank ? null : <AddHeader text={tab.blurb} label={tab.addLabel} onAdd={add} />}
       <PageReads what="the integrations" keys={readsOf(tab.path)}>
-        {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
+        {panel ? (
+          <LegacyPanel
+            tab={tab.path}
+            onAdd={() => setEditing({ entry: null })}
+            hosts={{ onEdit: (entry) => setEditing({ entry }), onRemove: setRemoving }}
+          />
+        ) : null}
         {q.error ? (
           <QueryLoadError what="the integrations" q={q} />
         ) : !q.data ? (
@@ -293,6 +309,14 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
                 }
               : undefined
           }
+        />
+      ) : null}
+      {removing ? (
+        <RemoveDialog
+          entry={removing}
+          blockers={removalBlockers(removing, withRoles, roles)}
+          rolesRead={rolesRead}
+          onClose={() => setRemoving(null)}
         />
       ) : null}
       {editing ? (
@@ -424,6 +448,7 @@ function IntegrationCard({
     mutationFn: (next: boolean) =>
       api.ops.patchIntegration({ params: { ref: i.id }, body: { enabled: next } }, { ifVersion: i.version }),
     onSettled: async () => {
+      refreshGit(qc);
       await qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       setWanted(null);
     },
@@ -628,13 +653,6 @@ function IntegrationCard({
         <PermissionsList check={result !== null && typeof result !== 'string' ? result : i.last_test} />
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
         {notify && routedEvents.length === 0 ? <RouteHint /> : null}
-        {needsIntegrationCard(i) ? (
-          <p className="text-[12px] text-tx3">
-            {`Also listed under Git providers. Edit here for what the provider form lacks: ${
-              i.provider === 'github' ? 'the GitHub App' : 'its further secrets'
-            } and MCP for agents.`}
-          </p>
-        ) : null}
       </div>
       <div className="mt-auto flex flex-wrap items-center justify-end gap-1 border-t border-bd px-4 py-2">
         {notify ? (
@@ -711,6 +729,7 @@ export function RemoveDialog({
     mutationFn: () =>
       api.ops.deleteIntegration({ params: { ref: i.id }, ...(deleteSecret ? { query: { delete_secret: true } } : {}) }),
     onSuccess: () => {
+      refreshGit(qc);
       void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       void qc.invalidateQueries({ queryKey: ['integrations', 'project-roles'] });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
@@ -956,9 +975,10 @@ export function IntegrationDialog({
   };
   // The roles the test judges by (VM-2186): the integration's kinds, or this tab's for a new one.
   const kinds = entry?.kinds.length ? entry.kinds : [tab.kind];
-  // A Gitea, GitHub or GitLab is kept as a git provider record, which can be the default for new projects.
+  // A Gitea, GitHub or GitLab is kept as a git provider record, with that record's name rules.
   const gitRecord = entry ? entry.migrated_from?.table === 'git_providers' : isGitRecord(choice?.provider ?? '');
-  const offersDefault = !entry && gitRecord && tab.kind === 'git';
+  const gitHost = kinds.includes('git');
+  const offersDefault = !entry && tab.kind === 'git';
   const [makeDefault, setMakeDefault] = useState(false);
   const save = useMutation({
     mutationFn: async (): Promise<{ saved: Integration; test: ConnectionResult; defaultProblem: string | null }> => {
@@ -998,8 +1018,8 @@ export function IntegrationDialog({
         .testIntegration({ params: { ref: saved.id } })
         .then((r) => fromIntegrationTest(r as IntegrationTestResult, saved.kinds.length ? saved.kinds : kinds))
         .catch((err: unknown) => fromError(errorMessage(err)));
-      // Its row in Git providers shows that record's own check (VM-461).
-      if (gitRecord) await api.ops.testGitProvider({ params: { name: saved.name } }).catch(() => undefined);
+      // Its row in the list of git hosts shows that list's own check (VM-461).
+      if (gitHost) await api.ops.testGitProvider({ params: { name: saved.name } }).catch(() => undefined);
       const defaultProblem =
         offersDefault && makeDefault
           ? await api.ops.setDefaultGitProvider({ params: { name: saved.name } }).then(
@@ -1012,10 +1032,7 @@ export function IntegrationDialog({
     onMutate: () => setEditedSinceSave(new Set()),
     onSuccess: ({ saved, test, defaultProblem }) => {
       void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
-      if (gitRecord) {
-        void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
-        void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
-      }
+      refreshGit(qc);
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
       // A notify channel just added gets nothing until routed (VM-2194): the dialog goes on with its routing.
       // Also when the test failed (VM-2676): which events it gets does not depend on whether the server answers now.
@@ -1030,9 +1047,9 @@ export function IntegrationDialog({
       )
         onClose();
       else {
-        // A Gitea has no card on the Git tab, only its row in Git providers (VM-2515).
-        const row = tab.kind === 'git' && gitRecord && !needsIntegrationCard(saved);
-        setAfterSave({ name: saved.name, place: row ? 'row in Git providers' : 'card', result: test, defaultProblem });
+        // A git host has no card on the Git tab, only its row in the list (VM-2515, VM-3178).
+        const place = tab.kind === 'git' ? 'row in Git providers' : 'card';
+        setAfterSave({ name: saved.name, place, result: test, defaultProblem });
       }
     },
   });
@@ -1322,7 +1339,7 @@ export function IntegrationDialog({
             />
             {name && nameErr ? <span className="text-red">{nameErr}</span> : null}
             {entry && name !== entry.name && !nameErr ? (
-              <span>{`Renames ${entry.name}; the old name keeps resolving for a while.`}</span>
+              <span>{`Renames ${entry.name}: ${gitHost ? 'projects using it follow; ' : ''}the old name keeps working for a while.`}</span>
             ) : null}
           </label>
           {showsUrlField(choice, url, urlEdited) ? (

@@ -994,8 +994,8 @@ describe('MCP for agents on the card (VM-1057)', () => {
     expect(headerProblem('X-Api-Key')).toBeNull();
     expect(headerProblem('X Api')).toMatch(/Letters/);
     expect(tabFor(mcpRow)?.path).toBe('trackers');
-    // gitea-lab is mirrored: hidden on Git (a panel tab), shown on Trackers.
-    expect(tabFor(base)?.path).toBe('trackers');
+    // A git host is a row of the Git tab's list (VM-3178).
+    expect(tabFor(base)?.path).toBe('git');
   });
 });
 
@@ -1018,7 +1018,7 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     },
   };
 
-  it('a card shows how changes arrive and the budget; a mirrored git row has no card', () => {
+  it('a card shows how changes arrive and the budget', () => {
     const cloud: Integration = {
       ...base,
       id: '01JINT00000000000000000009',
@@ -1030,14 +1030,11 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
       migrated_from: null,
       events,
     };
-    const mirrored: Integration = { ...base, events: { ...events, active: 'webhook', rate_limit: null } };
-    const html = render('/integrations/git', [cloud, mirrored]);
+    const html = render('/integrations/trackers', [cloud]);
     expect(html).toContain('aria-label="Test github-cloud"');
     expect(html).toContain('polling every 5 min');
     expect(html).toContain('400 of 5,000 requests left · resets ');
     expect(html).toContain('polling waits for the reset');
-    // Its events are in the details of its Git providers row (VM-2789).
-    expect(html).not.toContain('webhooks (they arrive, no polling)');
   });
 
   it('texts, the Poll every check and the settings sent', () => {
@@ -1293,23 +1290,23 @@ describe('mirrored GitHub git providers keep a card on the Git tab (VM-1210)', (
     run_tokens: { problem: 'per-run tokens on GitHub need a GitHub App on the integration: missing setting owner' },
   };
 
-  it('the git provider record cannot hold the App or the MCP setup, so the row is a card too', () => {
+  it('a git host that is a registry too has its card on the Registry tab, and only its row on the Git tab', () => {
     expect(needsIntegrationCard(gh)).toBe(true);
-    expect(needsIntegrationCard(base)).toBe(false); // gitea: the provider form edits all of it
+    expect(needsIntegrationCard(base)).toBe(false); // no registry
     expect(needsIntegrationCard({ ...gh, migrated_from: null })).toBe(false); // a card anyway
-    expect(cardsFor({ path: 'git', kind: 'git' }, [...list, gh]).map((i) => i.name)).toEqual(['github']);
+    expect(cardsFor({ path: 'registry', kind: 'registry' }, [...list, gh]).map((i) => i.name)).toContain('github');
+    expect(cardsFor({ path: 'git', kind: 'git' }, [...list, gh])).toEqual([]);
+    // Forgejo is listed by its id (VM-3178); a git integration that hosts no repos keeps its card.
+    const own = { ...base, id: 'F1', name: 'forgejo', provider: 'forgejo', migrated_from: null };
+    expect(cardsFor({ path: 'git', kind: 'git' }, [own], new Set(['F1']))).toEqual([]);
+    expect(cardsFor({ path: 'git', kind: 'git' }, [own]).map((i) => i.name)).toEqual(['forgejo']);
     expect(tabFor(gh)?.path).toBe('git');
   });
 
-  it('the Git tab shows its card with Edit, MCP for agents and where else it is listed', () => {
+  it('the Git tab lists it once, as a row whose Edit opens all of it (VM-3178)', () => {
     const git = render('/integrations/git', [...list, gh]);
-    expect(git).toContain('aria-label="Edit github"');
-    expect(git).toContain('aria-label="MCP for agents of github"');
-    expect(git).toContain('Also listed under Git providers');
-    expect(git).toContain('the GitHub App and MCP for agents');
-    expect(git).toContain('>Git integrations</h2>');
-    // gitea-lab stays with the panel only.
-    expect(git).not.toContain('aria-label="Edit gitea-lab"');
+    expect(git).not.toContain('>Git integrations</h2>');
+    expect(git).not.toContain('aria-label="Test github"');
   });
 });
 
