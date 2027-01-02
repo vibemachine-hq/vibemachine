@@ -61,6 +61,8 @@ export interface ProjectServiceOptions {
   git: GitProvider;
   /** Providers per project (decision 59, task 411); without it every project uses `git`. */
   gitFor?: ProjectGit;
+  /** The git integration a project moves to (VM-3178), by name or id; throws when the project may not use it. */
+  host?: (ref: string, projectId: string) => Promise<{ name: string; git: GitProvider }>;
   events?: EventBus;
   /** Vault lookup for repo credentials (task 332). */
   secrets?: SecretLookup;
@@ -437,7 +439,9 @@ export class ProjectService {
    * Switches a project to another git provider (owner, task VM-1355) once its repos were moved there by hand (mirror →
    * push → change remote, decision 59): the new provider must host every repo the old one still hosts (both asked
    * through their APIs), else 409 (`details.reason` `not_hosted`) naming them. Repos the new provider hosts get its
-   * access when the owner set their remote (`remote_trusted`, VM-2270), the others (own credential, external remotes) keep none of it; the old provider's PR and issue links are
+   * access when the owner set their remote (`remote_trusted`, VM-2270); an http(s) repo re-pointed there with a
+   * credential of its own loses it, the provider's access replaces it (VM-3178). The others keep none of it, whatever
+   * credential they have; the old provider's PR and issue links are
    * dropped (the same numbers name other objects on the new one). Tasks, runs, history and the repos' rows stay.
    * `dryRun` reports without changing anything.
    */
@@ -450,7 +454,7 @@ export class ProjectService {
       throw HttpError.conflict(`${project.slug} is the internal project: it follows the master's provider`);
     }
     if (!this.opts.gitFor) throw HttpError.badRequest('this master has one git provider', { field: 'provider' });
-    const { name, git } = this.opts.gitFor.forNewProject(providerName);
+    const { name, git } = await this.moveTarget(project, providerName);
     // Onto its own provider (VM-1544): connects the repos it hosts, e.g. after an import that named a provider this
     // master did not have yet; 409 when nothing would change.
     const same = project.git_provider === name;
@@ -466,7 +470,8 @@ export class ProjectService {
     const blocking: string[] = [];
     for (const r of rows) {
       let hosted = false;
-      if (r.remote && !r.credential) {
+      // A deploy key keeps working over ssh: only an http(s) credential gives way to the provider's access.
+      if (r.remote && (!r.credential || !isSshRemote(r.remote))) {
         try {
           hosted = (await hosts(git, r.remote)) !== null;
         } catch (err) {
@@ -490,6 +495,7 @@ export class ProjectService {
         provider_access_before: r.provider_access,
         provider_access: hosted && r.remote_trusted === true,
         remote_trusted: r.remote_trusted === true,
+        ...(hosted && r.remote_trusted === true && r.credential ? { credential_removed: r.credential } : {}),
       });
     }
     // The dry run still reports: the web UI offers to connect a repo from it (VM-3021).
@@ -526,8 +532,12 @@ export class ProjectService {
     const updated = this.atomic(() => {
       for (const r of report) {
         const row = rows.find((x) => x.name === r.name)!;
-        if (row.provider_access !== r.provider_access || row.host) {
-          repos.update(row.id, { provider_access: r.provider_access, host: null });
+        if (row.provider_access !== r.provider_access || row.host || r.credential_removed) {
+          repos.update(row.id, {
+            provider_access: r.provider_access,
+            host: null,
+            ...(r.credential_removed ? { credential: null } : {}),
+          });
         }
       }
       gitLinks?.remove(oldLinks.map((l) => l.id));
@@ -554,6 +564,19 @@ export class ProjectService {
       void protectRepoBranches(git, row).catch(() => false);
     }
     return result(updated, false);
+  }
+
+  /**
+   * Where a project moves (VM-3178): an enabled git integration it may use, by name or id. Anything that is no
+   * integration for it is looked up like a new project's provider (`none`, a plugin's).
+   */
+  private async moveTarget(project: Project, ref: string): Promise<{ name: string; git: GitProvider }> {
+    try {
+      if (this.opts.host && ref !== 'none') return await this.opts.host(ref, project.id);
+    } catch (err) {
+      if (!(err instanceof HttpError) || err.statusCode !== 404) throw err;
+    }
+    return this.opts.gitFor!.forNewProject(ref);
   }
 
   /** A state change and its events in one transaction; events reach listeners after the commit (SPEC §17.3). */

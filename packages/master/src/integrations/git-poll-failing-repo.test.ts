@@ -19,6 +19,7 @@ let syncs: string[];
 /** Repo path at the provider → branch heads. */
 let heads: Record<string, Record<string, string>>;
 let issues: Record<string, string>;
+let pulls: Record<string, string>;
 /** Repos without a pull request list (Gitea: empty repo, mirror, pull requests off). */
 let noPulls: Set<string>;
 let gone: Set<string>;
@@ -69,6 +70,7 @@ beforeEach(() => {
   down = false;
   calls = 0;
   issues = {};
+  pulls = {};
   noPulls = new Set();
   gone = new Set();
   syncs = [];
@@ -88,9 +90,14 @@ beforeEach(() => {
           new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
         );
       if (gone.has(name)) return json({ message: 'not found' }, 404);
-      if (what === 'branches')
-        return json(Object.entries(heads[name]!).map(([n, s]) => ({ name: n, commit: { id: s } })));
-      if (what === 'pulls') return noPulls.has(name) ? json({ message: 'not found' }, 404) : json([]);
+      if (what === 'branches') {
+        const list = Object.entries(heads[name]!).map(([n, s]) => ({ name: n, commit: { id: s } }));
+        return json(list.length ? list : null); // as Gitea and Forgejo answer for an empty repo
+      }
+      if (what === 'pulls') {
+        if (noPulls.has(name)) return json({ message: 'not found' }, 404);
+        return json(pulls[name] ? [{ id: 1, updated_at: pulls[name] }] : []);
+      }
       return json(issues[name] && url.includes('since=') ? [{ id: 1, updated_at: issues[name] }] : []);
     },
   });
@@ -151,7 +158,10 @@ it('the last error names the repos that failed; the interval grows only when non
   expect(Date.parse(view().next_poll_at!) - clock).toBe(300_000);
   // Only the pull request list is missing: the branches were read, so this is no failed pass either.
   gone.clear();
-  for (const name of Object.keys(heads)) noPulls.add(name);
+  for (const name of Object.keys(heads)) {
+    noPulls.add(name);
+    heads[name] = { main: sha('c') };
+  }
   clock += 300_000;
   await poller.tick();
   expect(view().failures).toBe(0);
@@ -167,6 +177,29 @@ it('the last error names the repos that failed; the interval grows only when non
   await poller.tick();
   expect(view()).toMatchObject({ failures: 0, last_error: null });
 });
+
+it.each(['gitea', 'forgejo'])(
+  'a new empty repo on %s is no poll error, its first pull request is seen',
+  async (provider) => {
+    mdb.repos.integrations.update(integrations.get('git').id, { provider });
+    integrations.setEventsView((row) => poller.view(row));
+    noPulls.add('b-new');
+    await poller.tick();
+    expect(calls).toBeGreaterThan(0);
+    expect(view()).toMatchObject({ failures: 0, last_error: null });
+    // The first push brings the pull request list; without one it is an error again (pull requests are off).
+    heads['b-new'] = { main: sha('b') };
+    clock += 300_000;
+    await poller.tick();
+    expect(view().last_error).toMatch(/^first\/b-new: .* answered 404 on GET .*\/b-new\/pulls$/);
+    noPulls.clear();
+    pulls['b-new'] = '2026-11-24T12:30:00Z';
+    clock += 300_000;
+    await poller.tick();
+    expect(view().last_error).toBeNull();
+    expect(syncs).toEqual([first]);
+  },
+);
 
 it('a git server that is down is not asked for every repo', async () => {
   integrations.setEventsView((row) => poller.view(row));

@@ -818,10 +818,11 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/git-provider',
     summary:
-      "Switch a project to another git provider after its repos were moved there by hand: every repo the old provider served must be hosted by the new one; repos get the new provider's access, the old provider's PR/issue links are dropped",
+      "Switch a project to another git integration after its repos were moved there by hand: every repo the old one served must be hosted by the new one; repos get the new one's access, the old one's PR/issue links are dropped. A dry run only reports",
     tags: ['projects'],
     scopes: [O],
-    destructive: true,
+    dryRunScopes: [O, C],
+    destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run !== true,
     params: ProjectParams,
     body: ProjectGitProviderMove,
     ifMatch: true,

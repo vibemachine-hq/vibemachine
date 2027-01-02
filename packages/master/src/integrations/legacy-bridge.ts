@@ -9,8 +9,9 @@
  * - No row is mirrored from a setting any more: the notification channels' and the registry's settings live on their
  *   rows (VM-1693, VM-1695).
  * - The global `repo_host` role written by the owner goes back to the default git provider; a cleared one means the
- *   default this master started with (VM-3100); one naming an integration that cannot host new projects
- *   ({@link hostsNewProjects}) never applied, so it goes back to the default as it is (VM-3101). Project roles stay
+ *   default this master started with (VM-3100); one naming a git integration without a provider record (Forgejo,
+ *   Bitbucket) is the default itself (VM-3178); one naming an integration that hosts no repos never applied, so it goes
+ *   back to the default as it is (VM-3101). Project roles stay
  *   integration-side; projects keep their provider (decision 59). The `registry` role is read as it is (VM-1695). The
  *   `notify` role is no legacy mapping any more: a config patch setting it rewrites the layer's notification table
  *   (`notifications.routes`, VM-1734) itself, added integrations by name (VM-1354, `notify-role.ts`).
@@ -56,20 +57,14 @@ const GIT_PROVIDERS = new Set(['gitea', 'github', 'gitlab']);
 export const LEGACY_CREATE_PROVIDERS: ReadonlySet<string> = new Set([...ACCOUNT_PROVIDERS, ...GIT_PROVIDERS]);
 
 /**
- * Whether the global `repo_host` role can name this integration: new projects get a git provider (or the built-in
- * server), so a git integration without one (Forgejo, Bitbucket) cannot host them yet (VM-3101).
- */
-export const hostsNewProjects = (row: Pick<IntegrationRow, 'migrated_table' | 'migrated_key'>): boolean =>
-  row.migrated_table === 'git_providers' || (row.migrated_table === 'builtin' && row.migrated_key === 'builtin');
-
-/**
  * What `repos.host` and `projects.git_provider` call this integration (VM-3117): the name of the git provider it
  * mirrors, else its own; null when it hosts no repos.
  */
 export function gitHostName(
   row: Pick<IntegrationRow, 'name' | 'kinds' | 'migrated_table' | 'migrated_key'>,
 ): string | null {
-  if (hostsNewProjects(row)) return row.migrated_key;
+  const builtin = row.migrated_table === 'builtin' && row.migrated_key === 'builtin';
+  if (row.migrated_table === 'git_providers' || builtin) return row.migrated_key;
   return !row.migrated_table && row.kinds.includes('git') ? row.name : null;
 }
 
@@ -211,7 +206,9 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
         return;
       }
       const row = rowNamed(roles.repo_host);
-      if (row && !hostsNewProjects(row)) {
+      // The role itself is the default then (`IntegrationService.defaultGitHost`).
+      if (row && !row.migrated_table && gitHostName(row)) return;
+      if (row && !gitHostName(row)) {
         // Stored before the config refused it (VM-3101): the default never followed, so the role names it again.
         // Otherwise clearing the role later would look like giving up that default.
         db.transaction(() => {
