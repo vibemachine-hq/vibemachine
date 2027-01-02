@@ -1136,6 +1136,7 @@ function requirementsText(task: Pick<Task, 'requirements'>): string {
   return [
     f.labels,
     f.devices ? `device ${f.devices}` : '',
+    f.test_devices ? `any test device with ${f.test_devices}` : '',
     task.requirements.gpu ? describeGpuRequest(task.requirements.gpu) : '',
   ]
     .filter(Boolean)

@@ -940,7 +940,7 @@ status, source (owner|controller|agent|test|project:<id>|external:<kind>), prior
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
 ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
 parallelism — VM-1643, §17.35), verification (text, optional: extra checks on top of the standard verification,
-VM-1746), mode (dev|test|any), requirements (placement constraints, devices),
+VM-1746), mode (dev|test|any), requirements (placement constraints, devices, test devices by their properties),
 size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), run_profile (account/model/effort,
 optional — VM-1910, §17.23), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
@@ -1923,7 +1923,18 @@ only comes with the task: it is part of the container, so it is not given back e
 run holds it from its creation until it ends, gives it back or sleeps on a usage limit; a lock of an ended run is stale.
 While it is held, offline, or marked "in use" by the owner (until freed or `until` passed) no new run gets it: starts
 answer 409 (`device_locked`, `device_unavailable`) and `GET /scheduler` names the reason of the waiting task; the present
-holder keeps it. The master checks each device every minute (on the network two misses in a row = offline; an attached
+holder keeps it.
+*By properties (task VM-3129):* instead of a name a task may say what a device has to be, in
+`requirements.test_devices[]` (at most 10): `{os?, arch?, min_os_version?, min_api_level?, labels?[]}`, at least one of
+them, all have to fit. The run gets one free device for each entry, exclusively, next to those it names; two entries never
+count on one device, and an entry several devices fit leaves the only one another entry needs. It prefers devices on the
+network to attached ones, and an attached one counts only on its node. What is not known about a device (its facts are
+read when a run first takes it or the owner pairs it) never counts as fitting. While none is free the waiting reason says
+for each device the project may use why not: in use by a run, offline, `API 28 is below 30`. People write it as
+`os=android, arch=arm64, version>=14, api>=30, label=tv`, several separated by `;`: the task form (**Any test device that
+fits**), `vibem task add --test-device` and `vibem test-device take` (devices on the network only). The prompt names the
+device the run got.
+*Checks:* the master checks each device every minute (on the network two misses in a row = offline; an attached
 one at once when its node reports it unplugged).
 *Credential:* never a project secret in a session, also when the vault scopes it to the project: only the holder gets it,
 as `VIBEM_DEVICE_<NAME>_CREDENTIAL` next to `VIBEM_TEST_DEVICES` (`name=<type> <address, adb serial or device node>`

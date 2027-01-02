@@ -179,3 +179,40 @@ describe('vibem test-device found', () => {
     expect(out).toContain('vibem test-device add "nas" --ssh 192.0.2.40:22');
   });
 });
+
+describe('task add --test-device (VM-3129)', () => {
+  const add = async (...devices: string[]) => {
+    let sent: { requirements?: unknown } | undefined;
+    const io = fakeIO({
+      env: { VIBEM_API: 'http://m', VIBEM_TOKEN: 't', VIBEM_PROJECT: 'shop' },
+      fetch: ((_url: string, init: { body?: string }) => {
+        if (init.body) sent = JSON.parse(init.body) as typeof sent;
+        const task = {
+          id: 'T1',
+          key: 'SHO-1',
+          title: 'x',
+          status: 'ready',
+          priority: 2,
+          type: 'feature',
+          milestone_id: 'M',
+        };
+        return Promise.resolve({
+          status: 200,
+          ok: true,
+          statusText: '',
+          text: () => Promise.resolve(JSON.stringify(task)),
+        });
+      }) as never,
+    });
+    const code = await main(['task', 'add', 'x', ...devices.flatMap((d) => ['--test-device', d])], io);
+    return { code, sent: sent?.requirements };
+  };
+
+  it('sends names and properties apart, and refuses a text it cannot read', async () => {
+    expect(await add('Lab Board', 'os=android, api>=30, label=tv')).toEqual({
+      code: 0,
+      sent: { devices: ['Lab Board'], test_devices: [{ os: 'android', min_api_level: 30, labels: ['tv'] }] },
+    });
+    expect(await add('api=30')).toEqual({ code: 2, sent: undefined });
+  });
+});

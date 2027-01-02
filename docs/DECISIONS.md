@@ -7887,3 +7887,13 @@ Docker runs keep their container. State files of nodes before VM-2494 do not say
   at every other port.
 - The mark covers all functions with the serial number (USB device, disk, serial port), since a second device's disk may
   show up later than the device itself.
+
+### 2027-01-02 — A test device asked for by what it is (agent decision, VM-3129)
+
+- A field of its own (`requirements.test_devices`) instead of expressions among the names in `requirements.devices`:
+  names are free text split at commas, and a typo in an expression would be a device nobody has.
+- An unknown fact never counts as fitting, and the waiting reason says that it is unknown. Guessing would give a run a
+  device that fails its test for the wrong reason.
+- Several entries are matched together, not one after the other, so the order in a task does not decide whether it can
+  start. A run keeps the device it got, also when facts read later say something else.
+- Reasons name only devices the project may use.

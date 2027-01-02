@@ -187,7 +187,8 @@ export const testDeviceCommands: Command[] = [
   },
   {
     path: ['test-device', 'add'],
-    summary: 'register a test device; tasks ask for it by its name (requirements.devices)',
+    summary:
+      'register a test device; tasks ask for it by its name (requirements.devices) or its properties (requirements.test_devices)',
     args: [{ name: 'name', required: true }],
     write: true,
     options: fieldOpts,
@@ -290,7 +291,7 @@ export const testDeviceCommands: Command[] = [
   {
     path: ['test-device', 'take'],
     summary:
-      'take a device for this run alone until it ends (or `test-device release`); connects and prints what to use (ssh command, adb serial, device node); the credential goes to a private file',
+      'take a device for this run alone until it ends (or `test-device release`), by name or any that fits ("os=android, api>=30, label=tv"); connects and prints what to use (ssh command, adb serial, device node); the credential goes to a private file',
     args: DEVICE,
     write: true,
     options: {

@@ -3,12 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { pickTestDevices, unmetRequirements, type TestDeviceMatch } from './node-fit.js';
 import type { Node } from './schemas/node.js';
 import type { TestDevice, TestDeviceFacts } from './schemas/test-device.js';
-import {
-  deviceMisfit,
-  formatDeviceRequirement,
-  parseDeviceRequirement,
-  parseDeviceRequirements,
-} from './test-devices.js';
+import { formatDeviceRequirement } from './test-device-text.js';
+import { deviceMisfit, parseDeviceRequirement, parseDeviceRequirements } from './test-devices.js';
 
 const USB = '01M8DEVC000000000000000001';
 const facts = (f: Partial<TestDeviceFacts>): TestDeviceFacts => ({

@@ -34,6 +34,7 @@ export {
 } from './schemas/owner-check.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';
 export * from './schemas/rules.js';
+export * from './test-device-text.js';
 export { formatTaskNext, formatTaskNote } from './format/next.js';
 export { codeChangeHint, taskRoute, taskRouteText, type TaskTypeRouting, type TaskRoute } from './format/task-route.js';
 export { quoteUntrusted, untrustedTaskBlock, untrustedTitle, UNTRUSTED_RULE } from './format/untrusted.js';

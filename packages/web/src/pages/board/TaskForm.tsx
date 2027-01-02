@@ -229,6 +229,19 @@ export function RequirementsFields({
           />
         </Row>
       </div>
+      <Row
+        label="Any test device that fits"
+        htmlFor={`${id}-req-test-devices`}
+        hint="Instead of a name: os=, arch=, version>=, api>= and label=, comma-separated. A semicolon starts another device."
+        error={errorOf('req_test_devices')}
+      >
+        <input
+          {...text('req_test_devices', 'req-test-devices')}
+          value={value.test_devices}
+          onChange={(e) => set({ test_devices: e.target.value })}
+          placeholder="os=android, arch=arm64, api>=30, label=tv"
+        />
+      </Row>
       <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
         <Row label="GPUs" htmlFor={`${id}-req-gpus`} error={errorOf('req_gpus')}>
           <input
@@ -413,6 +426,7 @@ export function TaskFormDialog({
     labels: 'labels',
     max_attempts: 'max',
     req_labels: 'req-labels',
+    req_test_devices: 'req-test-devices',
     req_gpus: 'req-gpus',
     req_vram: 'req-vram',
     later_task: 'later-task',

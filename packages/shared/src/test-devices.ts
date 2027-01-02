@@ -9,6 +9,7 @@ import type {
   TestDeviceFacts,
 } from './schemas/test-device.js';
 import { TestDeviceRequirement } from './schemas/test-device.js';
+import { archName, readDeviceRequirement } from './test-device-text.js';
 
 export interface ConnectionInfo {
   title: string;
@@ -74,8 +75,6 @@ fi
 true
 `.trim();
 
-const ARCH: Readonly<Record<string, string>> = { aarch64: 'arm64', x86_64: 'amd64', armv7l: 'arm', armv8l: 'arm' };
-
 /** The facts in the output of {@link FACTS_SCRIPT}; null when it holds none (a login banner, an error text). */
 export function parseFacts(out: string): TestDeviceFacts | null {
   const got = new Map<string, string>();
@@ -98,7 +97,7 @@ export function parseFacts(out: string): TestDeviceFacts | null {
     os: text('os', 100)?.toLowerCase() ?? null,
     os_version: text('os_version', 200),
     api_level: int('api_level', 1, 10_000),
-    arch: arch && (ARCH[arch] ?? arch),
+    arch: arch && archName(arch),
     screen: screen && /^\d+x\d+/.test(screen) ? screen : null,
     battery_percent: int('battery', 0, 100),
     free_mb: kb === null ? null : Math.floor(kb / 1024),
@@ -125,56 +124,9 @@ export function factsText(f: TestDeviceFacts | null): string {
 /** Where a run's session keeps the credentials of the devices it took: `vibem test-device take` writes them there. */
 export const testDeviceDir = (runId: string): string => `/tmp/vibem-devices-${runId}`;
 
-/** `aarch64` → `arm64`: as Docker and nodes name it. */
-const archName = (a: string): string => ARCH[a.trim().toLowerCase()] ?? a.trim().toLowerCase();
-
-/** `os=android, arch=arm64, version>=14, api>=30, label=tv`: a requirement as people write and read it (VM-3129). */
-export function formatDeviceRequirement(r: TestDeviceRequirement): string {
-  return [
-    r.os && `os=${r.os}`,
-    r.arch && `arch=${archName(r.arch)}`,
-    r.min_os_version && `version>=${r.min_os_version}`,
-    r.min_api_level && `api>=${r.min_api_level}`,
-    ...(r.labels ?? []).map((l) => `label=${l}`),
-  ]
-    .filter(Boolean)
-    .join(', ');
-}
-
-/** Whether a text asks for a device by its properties: the name of a test device never holds `=`. */
-export const isDeviceRequirement = (text: string): boolean => text.includes('=');
-
-/** Reads {@link formatDeviceRequirement}'s text; an `Error` says in words what is wrong. */
+/** {@link readDeviceRequirement} with its values checked. */
 export function parseDeviceRequirement(text: string): TestDeviceRequirement {
-  const r: { -readonly [K in keyof TestDeviceRequirement]: TestDeviceRequirement[K] } = {};
-  const once = (key: keyof TestDeviceRequirement, word: string) => {
-    if (r[key] !== undefined) throw new Error(`"${word}" is given twice`);
-  };
-  for (const part of text.split(',').map((p) => p.trim())) {
-    if (!part) continue;
-    const m = /^([a-z]+)\s*(>=|=)\s*(.+)$/i.exec(part);
-    const word = m ? `${m[1]!.toLowerCase()}${m[2]}` : '';
-    const value = m?.[3]!.trim() ?? '';
-    if (word === 'os=') {
-      once('os', 'os');
-      r.os = value;
-    } else if (word === 'arch=') {
-      once('arch', 'arch');
-      r.arch = archName(value);
-    } else if (word === 'version>=') {
-      once('min_os_version', 'version');
-      r.min_os_version = value;
-    } else if (word === 'api>=') {
-      once('min_api_level', 'api');
-      if (!/^\d+$/.test(value)) throw new Error(`"${part}": the API level is a whole number`);
-      r.min_api_level = Number(value);
-    } else if (word === 'label=') {
-      r.labels = [...(r.labels ?? []), value];
-    } else {
-      throw new Error(`"${part}": use os=, arch=, version>=, api>= or label=`);
-    }
-  }
-  const res = TestDeviceRequirement.safeParse(r);
+  const res = TestDeviceRequirement.safeParse(readDeviceRequirement(text));
   if (!res.success) {
     const issue = res.error.issues[0]!;
     const at = issue.path[0];

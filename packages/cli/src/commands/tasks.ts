@@ -2,6 +2,7 @@
 // "Global" → history).
 import type {
   TaskPreGateAnswer,
+  TaskRequirements,
   Artifact,
   HistoryEntity,
   HistoryEntry,
@@ -14,6 +15,8 @@ import type {
 } from '@vibem/shared';
 import {
   ApiError,
+  isDeviceRequirement,
+  readDeviceRequirement,
   ASSUMPTION_RISKS,
   type AssumptionRisk,
   codeChangeHint,
@@ -398,6 +401,21 @@ function withoutNull(body: Record<string, unknown>, key: string): Record<string,
   if (body[key] !== null) return body;
   const { [key]: _null, ...rest } = body;
   return rest;
+}
+
+/** `task add --test-device`: names and properties as the task's requirements (VM-3129). */
+function testDeviceRequirements(ctx: Context): { requirements?: TaskRequirements } {
+  const given = ctx.strs('test-device').map((d) => d.trim());
+  if (!given.length) return {};
+  const devices = given.filter((d) => !isDeviceRequirement(d));
+  try {
+    const test_devices = given.filter(isDeviceRequirement).map(readDeviceRequirement);
+    return {
+      requirements: { ...(devices.length ? { devices } : {}), ...(test_devices.length ? { test_devices } : {}) },
+    };
+  } catch (err) {
+    throw new UsageError(`--test-device ${(err as Error).message}`, ctx.command);
+  }
 }
 
 async function taskFields(ctx: Context, project: () => Promise<string>): Promise<Record<string, unknown>> {
@@ -946,6 +964,14 @@ export const taskCommands: Command[] = [
           'a bug/test task about a different failure than the similar open, in-review or recently done tasks it was shown (similar_tasks)',
       },
       attach: taskAttachOpt,
+      'test-device': {
+        type: 'string',
+        multiple: true,
+        value: '<name|properties>',
+        description:
+          'a test device its runs need: a name, or what it has to be, like "os=android, arch=arm64, api>=30, label=tv" ' +
+          '(also version>=); repeat for more devices',
+      },
     },
     async run(ctx) {
       if (ctx.flag('start') && ctx.flag('backlog')) {
@@ -959,6 +985,7 @@ export const taskCommands: Command[] = [
         // `--verify none` clears on set; a new task simply has none.
         ...withoutNull(await taskFields(ctx, () => Promise.resolve(project)), 'verification'),
         ...(profile ? { run_profile: profile } : {}),
+        ...testDeviceRequirements(ctx),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
         ...(ctx.flag('start') ? { start: true } : {}),
         ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),

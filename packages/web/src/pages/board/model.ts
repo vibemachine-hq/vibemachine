@@ -21,9 +21,15 @@ import type {
   TaskSize,
   TaskStatus,
   TaskType,
+  TestDeviceRequirement,
   UiMode,
 } from '@vibem/shared';
-import { hasRequirements } from '@vibem/shared';
+import {
+  formatDeviceRequirement,
+  hasRequirements,
+  MAX_TEST_DEVICE_REQUIREMENTS,
+  parseDeviceRequirements,
+} from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 import {
   EMPTY_PROFILE,
@@ -738,6 +744,8 @@ export interface RequirementsForm {
   labels: string;
   /** Comma-separated device labels. */
   devices: string;
+  /** Test devices by their properties (VM-3129): `os=android, api>=30`, several separated by `;`. */
+  test_devices: string;
   /** GPU count; '' = none needed. */
   gpus: string;
   gpu_vendor: '' | GpuVendor;
@@ -750,6 +758,7 @@ export interface RequirementsForm {
 export const EMPTY_REQUIREMENTS: RequirementsForm = {
   labels: '',
   devices: '',
+  test_devices: '',
   gpus: '',
   gpu_vendor: '',
   gpu_vram: '',
@@ -843,6 +852,7 @@ export function requirementsFormOf(req: TaskRequirements | null | undefined): Re
       .map(([k, v]) => `${k}=${v}`)
       .join(', '),
     devices: (req?.devices ?? []).join(', '),
+    test_devices: (req?.test_devices ?? []).map(formatDeviceRequirement).join('; '),
     gpus: req?.gpu ? String(req.gpu.count) : '',
     gpu_vendor: req?.gpu?.vendor ?? '',
     gpu_vram: req?.gpu?.min_vram_mb ? String(req.gpu.min_vram_mb) : '',
@@ -850,7 +860,22 @@ export function requirementsFormOf(req: TaskRequirements | null | undefined): Re
   };
 }
 
-/** The form's requirements as the API takes them; `{}` = none. Entries that are not `key=value` are left out. */
+/** The test devices asked for by their properties, or what is wrong with the text. */
+function testDevicesOf(text: string): { wants: TestDeviceRequirement[]; problem?: string } {
+  try {
+    const wants = parseDeviceRequirements(text);
+    return wants.length > MAX_TEST_DEVICE_REQUIREMENTS
+      ? { wants: [], problem: `At most ${MAX_TEST_DEVICE_REQUIREMENTS} test devices.` }
+      : { wants };
+  } catch (err) {
+    return { wants: [], problem: `Test devices: ${(err as Error).message}` };
+  }
+}
+
+/**
+ * The form's requirements as the API takes them; `{}` = none. Entries that are not `key=value` and test devices that
+ * cannot be read are left out.
+ */
 export function requirementsBody(f: RequirementsForm): TaskRequirements {
   const labels = Object.fromEntries(
     labelList(f.labels)
@@ -859,10 +884,12 @@ export function requirementsBody(f: RequirementsForm): TaskRequirements {
       .filter(([k, v]) => k && v),
   );
   const devices = labelList(f.devices);
+  const { wants } = testDevicesOf(f.test_devices);
   const count = Number(f.gpus.trim());
   return {
     ...(Object.keys(labels).length ? { labels } : {}),
     ...(devices.length ? { devices } : {}),
+    ...(wants.length ? { test_devices: wants } : {}),
     ...(count
       ? {
           gpu: {
@@ -881,6 +908,8 @@ const wholeNumber = (s: string, max: number) => /^\d+$/.test(s.trim()) && Number
 function requirementsProblem(f: RequirementsForm): { field: FormField; message: string } | null {
   const wrong = labelList(f.labels).find((l) => !/^[^=\s][^=]*=\s*\S/.test(l));
   if (wrong) return { field: 'req_labels', message: `Write node labels as name=value, not “${wrong}”.` };
+  const { problem } = testDevicesOf(f.test_devices);
+  if (problem) return { field: 'req_test_devices', message: problem };
   if (f.gpus.trim() && !wholeNumber(f.gpus, 16))
     return { field: 'req_gpus', message: 'GPUs must be 1 to 16, or empty.' };
   if (f.gpus.trim() && f.gpu_vram.trim() && !wholeNumber(f.gpu_vram, Number.MAX_SAFE_INTEGER))
@@ -933,7 +962,15 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
 /** Client-side checks before a request (the master validates again). Returns an error message or null. */
 /** The form field a validation problem belongs to (VM-418: the error shows at that field). */
 export type FormField =
-  'title' | 'labels' | 'max_attempts' | 'req_labels' | 'req_gpus' | 'req_vram' | 'later_task' | 'later_item';
+  | 'title'
+  | 'labels'
+  | 'max_attempts'
+  | 'req_labels'
+  | 'req_test_devices'
+  | 'req_gpus'
+  | 'req_vram'
+  | 'later_task'
+  | 'later_item';
 
 /** The first validation problem with its field, or null. */
 export function formProblem(f: TaskForm): { field: FormField; message: string } | null {

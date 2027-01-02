@@ -5,7 +5,8 @@
 import type { TaskRequirements } from './schemas/task.js';
 import type { Device, GpuRequest } from './schemas/device.js';
 import type { TestDevice, TestDeviceRequirement } from './schemas/test-device.js';
-import { attachedDevice, deviceMisfit, formatDeviceRequirement } from './test-devices.js';
+import { attachedDevice, deviceMisfit } from './test-devices.js';
+import { formatDeviceRequirement } from './test-device-text.js';
 import type { Node } from './schemas/node.js';
 import { isTestNode } from './schemas/test-machines.js';
 

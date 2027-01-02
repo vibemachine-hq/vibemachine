@@ -14,6 +14,7 @@ export * from './lanes.js';
 export * from './footprint.js';
 export * from './node-fit.js';
 export * from './test-devices.js';
+export * from './test-device-text.js';
 export * from './permissions.js';
 export * from './github-token.js';
 export * from './mcp/index.js';

@@ -288,6 +288,9 @@ describe('requirements and May file ready tasks (VM-2826)', () => {
     expect(problem(req({ labels: 'arm64' }))).toBe('req_labels');
     // Half typed: no label yet, so nothing to warn about.
     expect(requirementsBody(req({ labels: 'riscv' }))).toEqual({});
+    expect(problem(req({ test_devices: 'os=android, api=30' }))).toBe('req_test_devices');
+    expect(requirementsBody(req({ test_devices: 'os=' }))).toEqual({});
+    expect(problem(req({ test_devices: 'os=android, api>=30; label=tv' }))).toBeUndefined();
     expect(problem(req({ gpus: '0' }))).toBe('req_gpus');
     expect(problem(req({ gpus: '1', gpu_vram: 'much' }))).toBe('req_vram');
     expect(problem(req({ labels: 'arch=arm64, os=linux', gpus: '2' }))).toBeUndefined();
@@ -297,12 +300,20 @@ describe('requirements and May file ready tasks (VM-2826)', () => {
   });
 
   it('sends them, and an edit keeps what the form does not show', () => {
-    const requirements = { labels: { arch: 'arm64' }, devices: ['usb'], gpu: { count: 1, vram_mb: 4096 } };
+    const test_devices = [{ os: 'android', min_api_level: 30 }, { labels: ['tv'] }];
+    const requirements = {
+      labels: { arch: 'arm64' },
+      devices: ['usb'],
+      test_devices,
+      gpu: { count: 1, vram_mb: 4096 },
+    };
     const before = formOf(stored({ requirements }));
     expect(requirementsBody(before.requirements)).toEqual(requirements);
     expect(patchBody(before, before)).toEqual({});
     const after = { ...before, requirements: { ...before.requirements, labels: '' } };
-    expect(patchBody(before, after)).toEqual({ requirements: { devices: ['usb'], gpu: { count: 1, vram_mb: 4096 } } });
+    expect(patchBody(before, after)).toEqual({
+      requirements: { devices: ['usb'], test_devices, gpu: { count: 1, vram_mb: 4096 } },
+    });
     const create = { ...EMPTY_FORM, title: 'x', requirements: req({ devices: 'usb' }), allow_tasks: true };
     expect(createBody(create)).toMatchObject({ requirements: { devices: ['usb'] } });
     expect(createBody(create)).not.toHaveProperty('allow_tasks');
