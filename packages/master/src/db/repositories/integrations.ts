@@ -13,7 +13,7 @@ export type IntegrationInsert = Omit<
   Partial<Pick<IntegrationRow, 'id' | 'detected_at' | 'last_test' | 'run_modes'>>;
 
 export type IntegrationUpdate = Partial<
-  Omit<IntegrationRow, 'id' | 'version' | 'name_key' | 'created_at' | 'updated_at'>
+  Omit<IntegrationRow, 'id' | 'version' | 'name_key' | 'created_at' | 'updated_at' | 'source'>
 >;
 
 export const UNKNOWN_HEALTH: IntegrationHealth = {

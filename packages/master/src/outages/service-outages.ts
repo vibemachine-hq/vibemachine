@@ -440,7 +440,7 @@ export class ServiceOutages {
       for (const repo of this.deps.repos.repos.list(project.id)) {
         if (!repo.provider_access || remoteOrigin(repo.remote) !== s.origin) continue;
         const name = repo.host ?? project.git_provider;
-        const row = rows.find((r) => r.name === name);
+        const row = rows.find((r) => (r.migrated_table === 'git_providers' ? r.migrated_key : r.name) === name);
         const fix = row && cloneHostFix(row.provider);
         if (!row || !fix || !remoteOrigin(row.url)) continue;
         return (

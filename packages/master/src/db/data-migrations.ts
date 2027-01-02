@@ -21,7 +21,6 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { restoreBackup } from '../backups/snapshot.js';
 import { hasLegacyRecords, INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from '../integrations/legacy.js';
-import { GIT_HOSTS_MIGRATION_ID, gitHostsNeeded, migrateGitHosts } from '../integrations/git-hosts-migration.js';
 import {
   migrateNotifyChannels,
   notifyChannelsNeeded,
@@ -101,8 +100,6 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     tables: ['integrations', 'integration_legacy_state', 'config', 'projects'],
     needed: hasLegacyRecords,
     up: (db) => {
-      // Git hosts first (VM-3179): a database from before this migration never had rows for them.
-      migrateGitHosts(db);
       syncLegacyIntegrations(db);
     },
   },
@@ -249,18 +246,6 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: nodeRunModesNeeded,
     up: (db) => {
       migrateNodeRunModes(db);
-    },
-  },
-  {
-    // VM-3179: the git provider records move onto their integrations, the default one into the global repo_host role,
-    // and their table goes. Nothing is entered again: secrets, projects and repos keep their references.
-    id: GIT_HOSTS_MIGRATION_ID,
-    title: 'Git providers live on their integrations only; the git_providers table is dropped',
-    infrastructure: true,
-    tables: ['integrations', 'integration_legacy_state', 'config', 'projects', 'repos'],
-    needed: gitHostsNeeded,
-    up: (db) => {
-      migrateGitHosts(db);
     },
   },
 ];

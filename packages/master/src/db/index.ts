@@ -1,6 +1,7 @@
 import { automationRepository } from './repositories/automations.js';
 import { skillRepository } from './repositories/skills.js';
 import { gitGrantRepository } from './repositories/git-grants.js';
+import { gitProviderRepository } from './repositories/git-providers.js';
 import { integrationRepository } from './repositories/integrations.js';
 import { integrationRunTokenRepository } from './repositories/integration-run-tokens.js';
 import { pipelineRunRepository } from './repositories/pipeline-runs.js';
@@ -169,6 +170,7 @@ export function createRepositories(base: RepoContext) {
     pipelines: pipelineRepository(ctx),
     pipelineRuns: pipelineRunRepository(ctx),
     skills: skillRepository(ctx),
+    gitProviders: gitProviderRepository(ctx),
     gitGrants: gitGrantRepository(ctx),
     integrations: integrationRepository(ctx),
     integrationRunTokens: integrationRunTokenRepository(ctx),
