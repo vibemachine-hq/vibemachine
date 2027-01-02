@@ -408,6 +408,9 @@ describe('git read proxy (task VM-236)', () => {
 
     it('a push far over the limit ends at once: git shows the reason, or HTTP 413 where it is cut off (VM-2958)', async () => {
       const { dir, commit } = await session();
+      // Random files have no deltas and do not compress: looking for them took git seconds of CPU per push (VM-3186).
+      await git(dir, 'config', 'pack.window', '0');
+      await git(dir, 'config', 'core.compression', '0');
       for (let i = 0; i < 12; i++) await commit(`noise-${i}.bin`, randomBytes(900_000), `noise ${i}`);
       pushLimits.total = 4 << 20;
       const read = await git(dir, 'push', 'origin', 'HEAD');
