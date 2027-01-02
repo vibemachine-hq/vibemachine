@@ -9208,7 +9208,7 @@ like `notifications.*`: a controller that could re-point a role could route code
   the credentials of the other hosts are still handed out.
 - **Repository settings** (VM-3118, VM-3188): one neutral model (`RepoSettings`): description, homepage, topics,
   visibility, issues, wiki, discussions, merge methods, delete branch on merge. A git adapter maps what its host has
-  (`GitProvider.repoSettings` / `changeRepoSettings`; GitHub so far), every other setting shows as `unsupported` with
+  (`GitProvider.repoSettings` / `changeRepoSettings`), every other setting shows as `unsupported` with
   the reason, one the credential may not see as `unreadable`. Nothing is stored: the host is the truth. A change names
   the settings it means and leaves the others alone; the master compares first and sends only what differs, a dry run
   sends nothing. Each setting has its own outcome (`applied`, `unchanged`, `refused`, `failed`, `unsupported`): one the
@@ -9231,6 +9231,16 @@ like `notifications.*`: a controller that could re-point a role could route code
   The dialog of the opened repo edits these too (VM-3198): an entry that was not touched is not sent, a secret is chosen
   from the vault secrets open to the project, and rulesets are imported from a JSON file (one or a list) or switched on
   and off; an entry the host refused stays in the form for another try.
+  The other hosts (VM-3190) have no rulesets, no discussions and none of the rules for allowed actions and job tokens.
+  Gitea and Forgejo have the rest. A repo there is open as far as its owner is visible: one that is not private is
+  `public` below a public owner and `internal` below a limited or private one, and asking for the other is refused
+  before anything is sent. Their merge methods are unreadable and refused while pull requests are off in the repo, and
+  `delete_branch_on_merge` is what the merge dialog starts with. GitLab has no homepage and one merge method per project, so
+  `merge_commit` and `rebase_merge` are unsupported; `squash_merge` is its squash option (off = never). Its CI secrets
+  are masked variables, hidden where the server can (17.4); only variables for every environment are in the model.
+  Bitbucket has description, visibility, issues, wiki, CI on or off, and pipeline variables, of which the secured ones are
+  the secrets. GitLab and Bitbucket keep variables and secrets in one list: a name taken by the other kind is refused,
+  never converted.
 - `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).

@@ -1,0 +1,357 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic: scripted from Bitbucket Cloud REST 2.0 answers (developer.atlassian.com), not recorded (VM-3190)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository\",\"uuid\":\"{11111111-2222-4333-8444-555555555555}\",\"full_name\":\"vibem-it/vibem-settings-it\",\"name\":\"vibem-settings-it\",\"slug\":\"vibem-settings-it\",\"description\":\"\",\"scm\":\"git\",\"is_private\":true,\"fork_policy\":\"no_public_forks\",\"language\":\"\",\"has_issues\":false,\"has_wiki\":false,\"mainbranch\":{\"type\":\"branch\",\"name\":\"main\"},\"workspace\":{\"type\":\"workspace\",\"slug\":\"vibem-it\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"error\",\"error\":{\"message\":\"Not found\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables?pagelen=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"page\":1,\"pagelen\":100,\"size\":0,\"values\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it",
+        "body": "{\"is_private\":false,\"description\":\"Settings contract\",\"has_issues\":true,\"has_wiki\":true}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository\",\"uuid\":\"{11111111-2222-4333-8444-555555555555}\",\"full_name\":\"vibem-it/vibem-settings-it\",\"name\":\"vibem-settings-it\",\"slug\":\"vibem-settings-it\",\"description\":\"Settings contract\",\"scm\":\"git\",\"is_private\":false,\"fork_policy\":\"no_public_forks\",\"language\":\"\",\"has_issues\":true,\"has_wiki\":true,\"mainbranch\":{\"type\":\"branch\",\"name\":\"main\"},\"workspace\":{\"type\":\"workspace\",\"slug\":\"vibem-it\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config",
+        "body": "{\"enabled\":true}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository_pipelines_configuration\",\"enabled\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository\",\"uuid\":\"{11111111-2222-4333-8444-555555555555}\",\"full_name\":\"vibem-it/vibem-settings-it\",\"name\":\"vibem-settings-it\",\"slug\":\"vibem-settings-it\",\"description\":\"Settings contract\",\"scm\":\"git\",\"is_private\":false,\"fork_policy\":\"no_public_forks\",\"language\":\"\",\"has_issues\":true,\"has_wiki\":true,\"mainbranch\":{\"type\":\"branch\",\"name\":\"main\"},\"workspace\":{\"type\":\"workspace\",\"slug\":\"vibem-it\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository_pipelines_configuration\",\"enabled\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables?pagelen=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"page\":1,\"pagelen\":100,\"size\":0,\"values\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it",
+        "body": "{\"description\":\"After a refusal\"}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository\",\"uuid\":\"{11111111-2222-4333-8444-555555555555}\",\"full_name\":\"vibem-it/vibem-settings-it\",\"name\":\"vibem-settings-it\",\"slug\":\"vibem-settings-it\",\"description\":\"After a refusal\",\"scm\":\"git\",\"is_private\":false,\"fork_policy\":\"no_public_forks\",\"language\":\"\",\"has_issues\":true,\"has_wiki\":true,\"mainbranch\":{\"type\":\"branch\",\"name\":\"main\"},\"workspace\":{\"type\":\"workspace\",\"slug\":\"vibem-it\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository\",\"uuid\":\"{11111111-2222-4333-8444-555555555555}\",\"full_name\":\"vibem-it/vibem-settings-it\",\"name\":\"vibem-settings-it\",\"slug\":\"vibem-settings-it\",\"description\":\"After a refusal\",\"scm\":\"git\",\"is_private\":false,\"fork_policy\":\"no_public_forks\",\"language\":\"\",\"has_issues\":true,\"has_wiki\":true,\"mainbranch\":{\"type\":\"branch\",\"name\":\"main\"},\"workspace\":{\"type\":\"workspace\",\"slug\":\"vibem-it\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables?pagelen=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"page\":1,\"pagelen\":100,\"size\":0,\"values\":[]}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables",
+        "body": "{\"key\":\"REGION\",\"value\":\"eu\",\"secured\":false}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000001}\",\"key\":\"REGION\",\"secured\":false,\"value\":\"eu\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables",
+        "body": "{\"key\":\"STAGE\",\"value\":\"test\",\"secured\":false}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000002}\",\"key\":\"STAGE\",\"secured\":false,\"value\":\"test\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables",
+        "body": "{\"key\":\"DEPLOY_KEY\",\"value\":\"{{secret:ci_secret}}\",\"secured\":true}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000003}\",\"key\":\"DEPLOY_KEY\",\"secured\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables",
+        "body": "{\"key\":\"OLD\",\"value\":\"{{secret:ci_secret}}\",\"secured\":true}"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000004}\",\"key\":\"OLD\",\"secured\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository\",\"uuid\":\"{11111111-2222-4333-8444-555555555555}\",\"full_name\":\"vibem-it/vibem-settings-it\",\"name\":\"vibem-settings-it\",\"slug\":\"vibem-settings-it\",\"description\":\"After a refusal\",\"scm\":\"git\",\"is_private\":false,\"fork_policy\":\"no_public_forks\",\"language\":\"\",\"has_issues\":true,\"has_wiki\":true,\"mainbranch\":{\"type\":\"branch\",\"name\":\"main\"},\"workspace\":{\"type\":\"workspace\",\"slug\":\"vibem-it\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables?pagelen=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"page\":1,\"pagelen\":100,\"size\":4,\"values\":[{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000001}\",\"key\":\"REGION\",\"secured\":false,\"value\":\"eu\"},{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000002}\",\"key\":\"STAGE\",\"secured\":false,\"value\":\"test\"},{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000003}\",\"key\":\"DEPLOY_KEY\",\"secured\":true},{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000004}\",\"key\":\"OLD\",\"secured\":true}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables?pagelen=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"page\":1,\"pagelen\":100,\"size\":4,\"values\":[{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000001}\",\"key\":\"REGION\",\"secured\":false,\"value\":\"eu\"},{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000002}\",\"key\":\"STAGE\",\"secured\":false,\"value\":\"test\"},{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000003}\",\"key\":\"DEPLOY_KEY\",\"secured\":true},{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000004}\",\"key\":\"OLD\",\"secured\":true}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables/%7B00000000-0000-4000-8000-000000000001%7D",
+        "body": "{\"key\":\"REGION\",\"value\":\"us\",\"secured\":false}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000001}\",\"key\":\"REGION\",\"secured\":false,\"value\":\"us\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables/%7B00000000-0000-4000-8000-000000000002%7D",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables/%7B00000000-0000-4000-8000-000000000003%7D",
+        "body": "{\"key\":\"DEPLOY_KEY\",\"value\":\"{{secret:ci_secret_2}}\",\"secured\":true}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000003}\",\"key\":\"DEPLOY_KEY\",\"secured\":true}"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables/%7B00000000-0000-4000-8000-000000000004%7D",
+        "body": null
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"repository\",\"uuid\":\"{11111111-2222-4333-8444-555555555555}\",\"full_name\":\"vibem-it/vibem-settings-it\",\"name\":\"vibem-settings-it\",\"slug\":\"vibem-settings-it\",\"description\":\"After a refusal\",\"scm\":\"git\",\"is_private\":false,\"fork_policy\":\"no_public_forks\",\"language\":\"\",\"has_issues\":true,\"has_wiki\":true,\"mainbranch\":{\"type\":\"branch\",\"name\":\"main\"},\"workspace\":{\"type\":\"workspace\",\"slug\":\"vibem-it\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it/pipelines_config/variables?pagelen=100&page=1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"page\":1,\"pagelen\":100,\"size\":2,\"values\":[{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000001}\",\"key\":\"REGION\",\"secured\":false,\"value\":\"us\"},{\"type\":\"pipeline_variable\",\"uuid\":\"{00000000-0000-4000-8000-000000000003}\",\"key\":\"DEPLOY_KEY\",\"secured\":true}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repositories/vibem-it/vibem-settings-it-none",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"type\":\"error\",\"error\":{\"message\":\"Repository vibem-it/vibem-settings-it-none not found\"}}"
+      }
+    }
+  ]
+}
