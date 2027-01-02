@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import type { RepoSettingFailure, RepoSettingKey, RepoSettings, RepoSettingState } from '@vibem/shared';
+import type {
+  RepoRulesetSpec,
+  RepoSettingChanges,
+  RepoSettingFailure,
+  RepoSettingKey,
+  RepoSettingState,
+  RepoSettingValue,
+} from '@vibem/shared';
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
@@ -413,11 +420,16 @@ export class FakeGitProvider implements GitProvider {
     return this.annotations.get(checkRunId) ?? [];
   }
 
-  /** Settings by repo name (VM-3118), absent ones are unsupported; {@link refuse} names those the host refuses. */
-  readonly settings = new Map<string, RepoSettings>();
-  readonly refuse = new Map<RepoSettingKey, string>();
+  /**
+   * Settings by repo name (VM-3118) as the host shows them, absent ones are unsupported; {@link refuse} names those the
+   * host refuses (`issues`, `variables:NAME`).
+   */
+  readonly settings = new Map<string, Partial<Record<RepoSettingKey, RepoSettingValue>>>();
+  readonly refuse = new Map<string, string>();
+  /** CI secrets as sent, by `<repo>:<NAME>`; the host never shows them. */
+  readonly ciSecrets = new Map<string, string>();
 
-  async repoSettings(repo: string): Promise<RepoSettingState[] | null> {
+  async repoSettings(repo: string, _only?: readonly RepoSettingKey[]): Promise<RepoSettingState[] | null> {
     this.guard(`repoSettings:${repo}`);
     if (!this.repos.has(repo)) return null;
     return Object.entries(this.settings.get(repo) ?? {}).map(([setting, value]) => ({
@@ -428,14 +440,39 @@ export class FakeGitProvider implements GitProvider {
     }));
   }
 
-  async changeRepoSettings(repo: string, changes: RepoSettings): Promise<RepoSettingFailure[]> {
+  async changeRepoSettings(repo: string, changes: RepoSettingChanges): Promise<RepoSettingFailure[]> {
     this.guard(`changeRepoSettings:${repo}:${Object.keys(changes).join(',')}`);
-    const keys = Object.keys(changes) as RepoSettingKey[];
-    const ok = keys.filter((k) => !this.refuse.has(k));
-    this.settings.set(repo, { ...this.settings.get(repo), ...Object.fromEntries(ok.map((k) => [k, changes[k]])) });
-    return keys
-      .filter((k) => this.refuse.has(k))
-      .map((setting) => ({ setting, outcome: 'refused', reason: this.refuse.get(setting)! }));
+    const failures: RepoSettingFailure[] = [];
+    const now = { ...this.settings.get(repo) };
+    const ok = (setting: RepoSettingKey, name?: string) => {
+      const reason = this.refuse.get(name === undefined ? setting : `${setting}:${name}`);
+      if (reason) failures.push({ setting, ...(name === undefined ? {} : { name }), outcome: 'refused', reason });
+      return !reason;
+    };
+    const { variables, secrets, rulesets, ...flat } = changes;
+    for (const [k, v] of Object.entries(flat) as [RepoSettingKey, RepoSettingValue][]) if (ok(k)) now[k] = v;
+    const vars = { ...(now.variables as Record<string, string> | undefined) };
+    for (const [name, v] of Object.entries(variables ?? {})) {
+      if (!ok('variables', name)) continue;
+      if (v === null) delete vars[name];
+      else vars[name] = v;
+    }
+    if (variables) now.variables = vars;
+    const names = new Set(now.secrets as string[] | undefined);
+    for (const [name, v] of Object.entries(secrets ?? {})) {
+      if (!ok('secrets', name)) continue;
+      if (v === null) names.delete(name);
+      else {
+        names.add(name);
+        this.ciSecrets.set(`${repo}:${name}`, v);
+      }
+    }
+    if (secrets) now.secrets = [...names].sort();
+    const sets = new Map(((now.rulesets as RepoRulesetSpec[] | undefined) ?? []).map((r) => [r.name, r]));
+    for (const r of rulesets ?? []) if (ok('rulesets', r.name)) sets.set(r.name, r);
+    if (rulesets) now.rulesets = [...sets.values()];
+    this.settings.set(repo, now);
+    return failures;
   }
 
   /** Rulesets by repo name (VM-1769), each with the branches it applies to (absent: every branch). */

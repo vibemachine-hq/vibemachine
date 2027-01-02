@@ -4951,6 +4951,7 @@ export async function buildApp({
           },
           inlineSecrets,
           bus,
+          secretVault,
         );
         registerGitAccountRoutes(
           api,

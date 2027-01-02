@@ -29,8 +29,8 @@ import {
   mergeCleanup,
   notOnHead,
 } from './provider-http.js';
-import type { RepoSettingFailure, RepoSettings, RepoSettingState } from '@vibem/shared';
-import { changeGithubSettings, githubSettings } from './github-settings.js';
+import type { RepoSettingChanges, RepoSettingFailure, RepoSettingKey, RepoSettingState } from '@vibem/shared';
+import { changeGithubSettings, githubSettings, type GitHubRepoCall } from './github-settings.js';
 import {
   GitProviderError,
   type BranchChecks,
@@ -348,18 +348,18 @@ export class GitHubProvider implements GitProvider {
     return res.status === 404 || !res.body ? null : toRemote(res.body);
   }
 
-  async repoSettings(name: string): Promise<RepoSettingState[] | null> {
-    const res = await this.request<Record<string, unknown>>('GET', await this.repoPath(name), { allow: [404] });
-    return res.status === 404 || !res.body ? null : githubSettings(res.body);
+  async repoSettings(name: string, only?: readonly RepoSettingKey[]): Promise<RepoSettingState[] | null> {
+    return githubSettings(await this.repoCall(name), only);
   }
 
-  async changeRepoSettings(name: string, changes: RepoSettings): Promise<RepoSettingFailure[]> {
+  async changeRepoSettings(name: string, changes: RepoSettingChanges): Promise<RepoSettingFailure[]> {
+    return changeGithubSettings(changes, await this.repoCall(name));
+  }
+
+  private async repoCall(name: string): Promise<GitHubRepoCall> {
     const repo = await this.repoPath(name);
-    return changeGithubSettings(changes, {
-      patch: async (body) => (await this.request<Record<string, unknown>>('PATCH', repo, { body })).body ?? {},
-      topics: async (names) =>
-        (await this.request<{ names?: string[] }>('PUT', `${repo}/topics`, { body: { names } })).body?.names ?? names,
-    });
+    return async <T>(method: string, path: string, body?: unknown) =>
+      (await this.request<T>(method, `${repo}${path}`, body === undefined ? {} : { body })).body;
   }
 
   async deleteRepo(name: string): Promise<boolean> {

@@ -129,6 +129,32 @@ describe('vibem repo', () => {
     expect(ls.out.map((l) => l.split('  ')[0])).toEqual(['workspace', 'port']);
   });
 
+  it('settings: CI permissions, variables, secrets and a ruleset from JSON (VM-3189)', async () => {
+    await vibem(['project', 'new', 'Host Set']);
+    const p = ['-p', 'host-set'];
+    expect((await vibem(['repo', 'add', 'app', ...p, '--remote-name', 'my-set'])).code).toBe(0);
+    const main = { name: 'main', target: 'branch' as const, enforcement: 'disabled' as const, rules: [] };
+    m.git.settings.set('my-set', { ci_enabled: true, variables: { A: '1' }, secrets: ['OLD'], rulesets: [main] });
+    const shown = (await vibem(['repo', 'settings', 'show', 'app', ...p])).out.join('\n');
+    expect(shown).toContain('A=1');
+    expect(shown).toContain('main (branch, disabled, 0 rules)');
+    const set = ['repo', 'settings', 'set', 'app', ...p, '--ci-enabled', 'off', '--variable', 'B=x=y'];
+    const r = await vibem([...set, '--rm-variable', 'A', '--rm-secret', 'OLD', '--ruleset', '-', '--dry-run'], {
+      stdin: JSON.stringify({ id: 9, ...main, enforcement: 'active', rules: [{ type: 'deletion' }] }),
+    });
+    expect(r.code, r.err.join('\n')).toBe(0);
+    const out = r.out.join('\n');
+    expect(out).toMatch(/would change +ci_enabled +on → off/);
+    expect(out).toMatch(/would change +variables B +\(none\) → x=y/);
+    expect(out).toMatch(/would change +secrets OLD +set → not set/);
+    expect(out).toContain('  enforcement: disabled → active');
+    expect(out).toContain('  rule deletion: (none) → on');
+    expect((await vibem([...set, '--variable', 'B=2'])).err.join()).toContain('twice');
+    expect((await vibem([...set, '--ruleset', '-'], { stdin: '{' })).err.join()).toContain('not JSON');
+    expect((await vibem([...set, '--secret', 'TOKEN=NOWHERE'])).err.join()).toContain('CI secret TOKEN');
+    expect(m.git.settings.get('my-set')!.variables).toEqual({ A: '1' });
+  });
+
   it('ssh remotes ask for a key on a terminal; --generate-key prints the public key (VM-2176)', async () => {
     await vibem(['project', 'new', 'Ssh Keys']);
     const p = ['-p', 'ssh-keys'];
