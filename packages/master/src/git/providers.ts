@@ -5,6 +5,7 @@
  * keeps it when the default changes; services resolve the provider per project ({@link ProjectGit}).
  */
 import { maskUrlSecrets } from '../server-environment.js';
+import { GIT_PROVIDER_KINDS } from '@vibem/shared';
 import type {
   Repo,
   ExtensionRegistry,
@@ -42,6 +43,35 @@ export function repoGit(gitFor: Pick<ProjectGit, 'forProject' | 'forRepo'>, repo
   return gitFor.forRepo ? gitFor.forRepo(repo) : gitFor.forProject(repo.project_id);
 }
 
+/** A git integration without a `git_providers` record (VM-3178): it hosts projects and repos by its own name. */
+export interface GitIntegrationHost {
+  id: string;
+  name: string;
+  version: number;
+  provider: string;
+  url: string | null;
+  owner: string | null;
+  enabled: boolean;
+  /** Limited to some projects: a new project cannot start there. */
+  limited: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GitIntegrationHosts {
+  /** Its git provider; undefined when there is none of that name or it is disabled. */
+  git(name: string): GitProvider | undefined;
+  /** By exact name, disabled ones too. */
+  get(name: string): GitIntegrationHost | undefined;
+  list(): GitIntegrationHost[];
+  /** What a project calls the git integration `ref` names (name, id or an old name), a provider record's included. */
+  resolve(ref: string): string | undefined;
+  /** The one the global `repo_host` role names: the default host of new projects. */
+  default(): string | undefined;
+  /** Makes one the default of new projects; null gives the default back to the provider records. */
+  setDefault(name: string | null): void;
+}
+
 const BUILTIN_KINDS = ['none', 'builtin', 'gitea'] as const;
 
 export interface GitProviderServiceDeps {
@@ -63,11 +93,8 @@ export interface GitProviderServiceDeps {
     /** The record's name (VM-1159). */
     name?: string;
   }) => GitProvider;
-  /**
-   * The git provider of an integration without a `git_providers` record (Forgejo, Bitbucket; VM-3117), by the
-   * integration's name; undefined when there is none or it is disabled.
-   */
-  integrationGit?: (name: string) => GitProvider | undefined;
+  /** The git integrations without a `git_providers` record (Forgejo, Bitbucket; VM-3117, VM-3178). */
+  integrations?: GitIntegrationHosts;
   /** Builds a Gitea instance with a token in hand (not in the vault yet): the setup wizard's test (task VM-44). */
   probeGitea?: (cfg: { url: string; owner: string | null; token: string }) => GitProvider;
 }
@@ -77,9 +104,10 @@ export type SetupGitKind = SetupGitChoice['kind'];
 
 /**
  * Whether a provider kind reports pushes and repo events itself: the built-in server through its hooks, Gitea, GitHub
- * and GitLab through webhooks (tasks VM-14, VM-781); generic remotes are polled.
+ * and GitLab through webhooks (tasks VM-14, VM-781), Forgejo and Bitbucket too; generic remotes are polled.
  */
-export const pushEvents = (kind: string): boolean => ['builtin', 'gitea', 'github', 'gitlab'].includes(kind);
+export const pushEvents = (kind: string): boolean =>
+  ['builtin', 'gitea', 'forgejo', 'github', 'gitlab', 'bitbucket'].includes(kind);
 
 /** `gitea-<host>` for a provider added by the setup wizard (a valid provider name, at most 40 characters). */
 export function setupProviderName(url: string): string {
@@ -160,10 +188,10 @@ export class GitProviderService implements ProjectGit {
     return this.repos.get(this.deps.env.gitProvider) ? this.deps.env.gitProvider : 'none';
   }
 
-  /** The provider instance of a row name; unknown or unavailable names → undefined. */
+  /** The provider instance of a row or git integration name; unknown or unavailable names → undefined. */
   get(name: string): GitProvider | undefined {
     const row = this.repos.get(name);
-    if (!row) return undefined;
+    if (!row) return this.integrationGit(name).git;
     if (row.env) return this.deps.registry.get('git', row.name);
     const cached = this.added.get(name);
     if (cached && cached.version === row.version) return cached.git;
@@ -201,7 +229,17 @@ export class GitProviderService implements ProjectGit {
     }
   }
 
+  /** The git integration without a record that is the default, if one is (VM-3178). */
+  private integrationDefault(): string | undefined {
+    const name = this.deps.integrations?.default();
+    return name !== undefined && !this.repos.get(name) ? name : undefined;
+  }
+
   defaultName(): string {
+    return this.integrationDefault() ?? this.recordDefault();
+  }
+
+  private recordDefault(): string {
     return this.repos.list().find((r) => r.is_default)?.name ?? 'none';
   }
 
@@ -210,7 +248,9 @@ export class GitProviderService implements ProjectGit {
   }
 
   forProject(projectId: string): GitProvider {
-    return this.get(this.nameFor(projectId)) ?? this.default();
+    const name = this.nameFor(projectId);
+    // A git integration that is off hosts nothing: the default's credential must not go to its repos (VM-1364).
+    return this.get(name) ?? (this.integration(name) ? this.deps.registry.require('git', 'none') : this.default());
   }
 
   forRepo(repo: RepoHostRef): GitProvider {
@@ -220,20 +260,89 @@ export class GitProviderService implements ProjectGit {
 
   /** The provider a `repos.host` value names; undefined when it is gone or unusable. */
   hostNamed(name: string): GitProvider | undefined {
-    return this.repos.get(name) ? this.get(name) : this.deps.integrationGit?.(name);
+    return this.get(name);
+  }
+
+  /** A git integration's provider; `error`: why it cannot be built (a Bitbucket without its workspace). */
+  private integrationGit(name: string): { git?: GitProvider | undefined; error?: string } {
+    try {
+      return { git: this.deps.integrations?.git(name) };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** The git integration a name without a record belongs to. */
+  private integration(name: string): GitIntegrationHost | undefined {
+    return this.repos.get(name) ? undefined : this.deps.integrations?.get(name);
   }
 
   nameFor(projectId: string): string {
     const name = this.deps.repos.projects.get(projectId)?.git_provider;
-    return name && this.get(name) ? name : this.defaultName();
+    return name && (this.get(name) || this.integration(name)) ? name : this.defaultName();
   }
 
   forNewProject(name?: string): { name: string; git: GitProvider } {
-    const chosen = name ?? this.defaultName();
+    const given = name ?? this.defaultName();
+    const chosen = this.repos.get(given) ? given : (this.deps.integrations?.resolve(given) ?? given);
+    const off = this.integration(chosen);
+    if (off && (!off.enabled || off.limited)) {
+      const why = off.enabled ? 'is limited to some projects' : 'is disabled';
+      throw HttpError.badRequest(`the git integration ${chosen} ${why}`, { field: 'git_provider' });
+    }
     const git = this.get(chosen);
-    if (!git)
-      throw HttpError.badRequest(`unknown git provider ${chosen} (GET /git/providers)`, { field: 'git_provider' });
+    if (!git) {
+      throw HttpError.badRequest(
+        `unknown git integration ${chosen} (GET /integrations?kind=git, vibem integration ls --kind git)`,
+        { field: 'git_provider' },
+      );
+    }
     return { name: chosen, git };
+  }
+
+  /** The list entry of a git integration without a record; it is changed through `/integrations` (VM-3178). */
+  private integrationEntry(i: GitIntegrationHost, usage: Map<string, number>): GitProviderEntry {
+    const caps = this.get(i.name)?.capabilities;
+    return {
+      name: i.name,
+      version: i.version,
+      kind: (GIT_PROVIDER_KINDS as readonly string[]).includes(i.provider)
+        ? (i.provider as GitProviderEntry['kind'])
+        : 'plugin',
+      url: shownUrl(i.url),
+      owner: i.owner,
+      token_secret: null,
+      is_default: this.defaultName() === i.name,
+      env: false,
+      integration: i.id,
+      projects: usage.get(i.name) ?? 0,
+      capabilities: {
+        repos: caps?.repos ?? false,
+        scoped_tokens: caps?.scopedTokens ?? false,
+        pull_requests: caps?.pullRequests ?? false,
+        branch_protection: caps?.branchProtection ?? false,
+        merge: caps?.merge ?? false,
+        push_events: pushEvents(i.provider),
+      },
+      error: i.enabled
+        ? caps
+          ? null
+          : (this.integrationGit(i.name).error ?? `the integration ${i.name} cannot be used`)
+        : 'the integration is disabled',
+      last_check: this.checks.get(i.name) ?? null,
+      created_at: i.created_at,
+      updated_at: i.updated_at,
+    };
+  }
+
+  /** 409 for a write on a git integration without a record: `/integrations` holds it. */
+  private refuseIntegration(name: string): void {
+    const i = this.integration(name);
+    if (!i) return;
+    throw HttpError.conflict(`${i.name} is an integration: change it there (PATCH /integrations/${i.name})`, {
+      reason: 'integration',
+      integration: i.id,
+    });
   }
 
   private entry(row: GitProviderRow, usage: Map<string, number>): GitProviderEntry {
@@ -246,7 +355,7 @@ export class GitProviderService implements ProjectGit {
       url: shownUrl(row.url ?? git?.url),
       owner: row.owner,
       token_secret: row.token_secret,
-      is_default: row.is_default,
+      is_default: row.is_default && !this.integrationDefault(),
       env: row.env,
       projects: usage.get(row.name) ?? 0,
       capabilities: {
@@ -266,7 +375,12 @@ export class GitProviderService implements ProjectGit {
 
   list(): GitProviderEntry[] {
     const usage = this.repos.usage();
-    return this.repos.list().map((r) => this.entry(r, usage));
+    return [
+      ...this.repos.list().map((r) => this.entry(r, usage)),
+      ...(this.deps.integrations?.list() ?? [])
+        .filter((i) => !this.repos.get(i.name))
+        .map((i) => this.integrationEntry(i, usage)),
+    ];
   }
 
   private row(name: string): GitProviderRow {
@@ -292,13 +406,17 @@ export class GitProviderService implements ProjectGit {
       if (typeof to !== 'string') return name;
       current = to;
     }
-    return this.repos.get(current) ? current : name;
+    return this.repos.get(current) ? current : (this.deps.integrations?.resolve(name) ?? name);
   }
 
   /** Validates a new name like {@link create} does (taken or reserved → 409). */
   private checkFreeName(name: string, url: string): void {
     if (this.repos.get(name)) {
       throw HttpError.conflict(`git provider ${name} already exists`, { reason: 'exists', field: 'name' });
+    }
+    // Projects name their host by this name: two of one name would send one's credential to the other (VM-3178).
+    if (this.integration(name)) {
+      throw HttpError.conflict(`a git integration ${name} already exists`, { reason: 'exists', field: 'name' });
     }
     // The built-in names stay reserved even when not listed (e.g. `gitea` without VIBEM_GITEA_URL, task VM-45).
     if ((BUILTIN_KINDS as readonly string[]).includes(name)) {
@@ -378,6 +496,7 @@ export class GitProviderService implements ProjectGit {
 
   patch(ref: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
     let name = this.resolve(ref);
+    this.refuseIntegration(name);
     const row = this.row(name);
     if (row.env) {
       throw HttpError.conflict(`${name} is configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)`);
@@ -429,9 +548,12 @@ export class GitProviderService implements ProjectGit {
     opts: { deleteSecret?: boolean; ifMatch?: number[] | undefined } = {},
   ): UnusedSecrets & { ok: true } {
     const name = this.resolve(ref);
+    this.refuseIntegration(name);
     const row = checkVersion(this.row(name), opts.ifMatch);
     if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
-    if (row.is_default) throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
+    // With an integration as the default the record's mark is only what the default falls back to.
+    if (row.is_default && !this.integrationDefault())
+      throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
     // Every project counts here, the internal one too: removing its provider would break the global controller.
     const used = this.repos.usage({ includeInternal: true }).get(name) ?? 0;
     if (used > 0) throw HttpError.conflict(`${used} project${used === 1 ? '' : 's'} use ${name}`, { projects: used });
@@ -443,6 +565,7 @@ export class GitProviderService implements ProjectGit {
       });
     }
     const result = this.atomic(() => {
+      if (row.is_default) this.repos.setDefault(this.initialName() === name ? 'none' : this.initialName());
       this.repos.delete(name);
       this.publish('git_provider.deleted', row, actor, `git provider ${name} removed`);
       const unused = this.deps.inline?.unused([row.token_secret]) ?? [];
@@ -456,9 +579,25 @@ export class GitProviderService implements ProjectGit {
 
   setDefault(ref: string, actor: string): GitProviderEntry {
     const name = this.resolve(ref);
+    const host = this.integration(name);
+    if (host) {
+      this.forNewProject(name);
+      return this.atomic(() => {
+        this.deps.integrations!.setDefault(name);
+        this.deps.events?.publish({
+          type: 'git_provider.default',
+          actor,
+          summary: `git integration ${name} is the default for new projects`,
+          data: { name, kind: host.provider, url: shownUrl(host.url), version: host.version },
+        });
+        return this.integrationEntry(host, this.repos.usage());
+      });
+    }
     this.row(name);
     if (!this.get(name)) throw HttpError.conflict(`git provider ${name} is not available on this master`);
+    const taken = this.integrationDefault() !== undefined;
     const row = this.repos.setDefault(name)!;
+    if (taken) this.deps.integrations!.setDefault(null);
     this.publish('git_provider.default', row, actor, `git provider ${name} is the default for new projects`);
     return this.entry(row, this.repos.usage());
   }
@@ -538,6 +677,12 @@ export class GitProviderService implements ProjectGit {
     return name;
   }
 
+  /** The kind of the default provider as lists show it: a Forgejo is no `gitea` (VM-3178). */
+  defaultKind(): string {
+    const name = this.defaultName();
+    return this.integration(name)?.provider ?? this.default().name;
+  }
+
   /** Records a reachability check of a provider, shown in its list row (`last_check`). */
   noteCheck(name: string, status: { ok: boolean; error?: string | null; version?: string | null }): void {
     this.checks.set(name, {
@@ -551,12 +696,13 @@ export class GitProviderService implements ProjectGit {
   /** The provider's status now (`GitProviderInfo` without the poll interval, which the route adds). */
   async check(ref: string) {
     const name = this.resolve(ref);
-    const row = this.row(name);
+    const host = this.integration(name);
+    const row = host ? { kind: host.provider, url: host.url, owner: host.owner } : this.row(name);
     const git = this.get(name);
     if (!git) throw HttpError.conflict(`git provider ${name} is not available on this master`);
     const status = await git.check();
     this.noteCheck(name, status);
-    const entry = this.entry(row, new Map());
+    const entry = host ? this.integrationEntry(host, new Map()) : this.entry(this.row(name), new Map());
     return {
       kind: row.kind,
       ok: status.ok,

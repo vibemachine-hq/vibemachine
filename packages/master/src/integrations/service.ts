@@ -69,13 +69,14 @@ import { renameInConfig } from '../config/rename-refs.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { GitProvider } from '../git/provider.js';
+import type { GitIntegrationHost, GitIntegrationHosts } from '../git/providers.js';
 import { HealthItems } from '../inbox/health.js';
 import { channelRow } from '../push/channel-rows.js';
 import { registryRowProblem } from '../registry/of-row.js';
 import { NOTIFY_SETTING_CHANNELS, type NotifySettingChannel } from './notify-channels-migration.js';
 import { looksSecret } from '../mcp/service.js';
 import { eventSettingProblems } from './git-poll.js';
-import { gitHostName, hostsNewProjects, LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
+import { gitHostName, LEGACY_CREATE_PROVIDERS, type LegacyBridge } from './legacy-bridge.js';
 import {
   ExternalSecrets,
   secretInputName,
@@ -608,10 +609,54 @@ export class IntegrationService {
     return name;
   }
 
+  /** A git integration without a legacy record by the exact name repos and projects call it, disabled ones too. */
+  private ownHost(name: string): IntegrationRow | undefined {
+    const row = this.repo.byName(name);
+    return row && !row.migrated_table && row.name === name && gitHostName(row) ? row : undefined;
+  }
+
+  /** What {@link GitProviderService} needs of them (VM-3178); `setDefault` comes from the app, it writes the config. */
+  gitIntegrations(setDefault: (name: string | null) => void): GitIntegrationHosts {
+    const view = (row: IntegrationRow): GitIntegrationHost => ({
+      id: row.id,
+      name: row.name,
+      version: row.version,
+      provider: row.provider,
+      url: row.url,
+      owner: typeof row.settings.owner === 'string' ? row.settings.owner : null,
+      enabled: row.enabled,
+      limited: row.allowed_projects.length > 0,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    });
+    return {
+      git: (name) => this.integrationGit(name),
+      get: (name) => {
+        const row = this.ownHost(name);
+        return row && view(row);
+      },
+      list: () =>
+        this.repo
+          .list()
+          .filter((r) => this.ownHost(r.name) && this.adapter(r.provider)?.facets?.git)
+          .map(view),
+      resolve: (ref) => {
+        const row = this.find(ref);
+        return (row && gitHostName(row)) ?? undefined;
+      },
+      default: () => {
+        const name = this.layerRoles(this.globalLayer()).repo_host?.[0];
+        const row = name === undefined ? undefined : this.find(name);
+        return row && this.ownHost(row.name) ? row.name : undefined;
+      },
+      setDefault,
+    };
+  }
+
   /** The provider of a git integration without a legacy record, by its `repos.host` name; undefined = none, or off. */
   integrationGit(name: string): GitProvider | undefined {
-    const row = this.repo.byName(name);
-    if (!row?.enabled || row.migrated_table || gitHostName(row) !== row.name) return undefined;
+    const row = this.ownHost(name);
+    if (!row?.enabled) return undefined;
     const facet = this.adapter(row.provider)?.facets?.git;
     if (!facet) return undefined;
     const cfg = this.adapterConfig(row);
@@ -1134,8 +1179,11 @@ export class IntegrationService {
         if (config) renameInConfig({ config, projects }, swapRoleNames(row.name, rename));
         // So do the pipeline steps that name it (VM-2953).
         if (pipelines) renameStepIntegration({ pipelines }, row.name, rename);
-        // And the repos it hosts (VM-3117); a mirrored one's follow its git provider.
-        if (gitHostName(row) === row.name) this.deps.repos.repos?.renameHost(row.name, rename);
+        // And the repos and projects it hosts (VM-3117, VM-3178); a mirrored one's follow its git provider.
+        if (!row.migrated_table && gitHostName(row)) {
+          this.deps.repos.repos?.renameHost(row.name, rename);
+          projects.renameGitProvider(row.name, rename);
+        }
         // The external refs that name it follow, like the references of a renamed vault secret (VM-2322).
         if (next.kinds.includes('secrets')) this.deps.inline?.renameIntegration(row.name, rename);
       }
@@ -1383,12 +1431,22 @@ export class IntegrationService {
       return { reason: 'not_allowed', message: `${row.name} is not allowed for project ${slug}`, row };
     }
     // The global repo host is where new projects get their repos (VM-3101); a project's own role only names who answers.
-    if (role === 'repo_host' && !projectId && !hostsNewProjects(row)) {
-      return {
-        reason: 'not_allowed',
-        message: `${row.name} (${row.provider}) cannot host the repos of new projects yet; the built-in git server, Gitea, GitHub and GitLab can`,
-        row,
-      };
+    if (role === 'repo_host' && !projectId && !row.migrated_table) {
+      if (!this.adapter(row.provider)?.facets?.git) {
+        return {
+          reason: 'not_allowed',
+          message: `${row.name} (${row.provider}) cannot host the repos of new projects`,
+          row,
+        };
+      }
+      // A new project is none of those it is limited to (VM-3178).
+      if (row.allowed_projects.length > 0) {
+        return {
+          reason: 'not_allowed',
+          message: `${row.name} is limited to some projects, so new projects cannot be hosted there`,
+          row,
+        };
+      }
     }
     // Refused here rather than at the first image (VM-2393).
     const problem = role === 'registry' ? registryRowProblem(row) : null;
@@ -1509,6 +1567,16 @@ export class IntegrationService {
   /** 409 while the integration hosts repos of projects that would lose it (VM-3117). */
   private checkHosting(row: IntegrationRow, loses: (projectId: string) => boolean): void {
     const host = gitHostName(row);
+    // A mirrored one's projects are its git provider's to check; this one's are on no other record (VM-3178).
+    const on =
+      host && !row.migrated_table ? this.deps.repos.projects.onGitProvider(host).filter((p) => loses(p.id)) : [];
+    if (on.length) {
+      const names = on.map((p) => p.slug);
+      throw HttpError.conflict(
+        `integration ${row.name} hosts the project${on.length === 1 ? '' : 's'} ${names.join(', ')}: move ${on.length === 1 ? 'it' : 'them'} to another git integration first`,
+        { reason: 'in_use', projects: names },
+      );
+    }
     const hosted = host ? (this.deps.repos.repos?.onHost(host) ?? []).filter((r) => loses(r.project_id)) : [];
     if (!hosted.length) return;
     const names = hosted.map((r) => `${this.deps.repos.projects.get(r.project_id)?.slug ?? r.project_id}/${r.name}`);
@@ -1527,6 +1595,10 @@ export class IntegrationService {
     if (kinds && !kinds.includes('git')) this.checkHosting(row, () => true);
     if (allowed?.length) this.checkHosting(row, (id) => !allowed.includes(id));
     const users: { project: string | null; role: IntegrationRole }[] = [];
+    // New projects are none of the allowed ones: the default host stays open to all (VM-3178).
+    if (allowed?.length && !row.migrated_table) {
+      for (const u of this.roleUsers(row)) if (u.project === null && u.role === 'repo_host') users.push(u);
+    }
     if (kinds) {
       for (const u of this.roleUsers(row)) if (!kinds.includes(INTEGRATION_ROLES[u.role].kind)) users.push(u);
     }

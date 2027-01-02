@@ -38,9 +38,9 @@ describe('UsedFor (VM-1757)', () => {
     const git = (migrated_from: From) => offeredRoles({ kinds: ['git', 'tracker'], migrated_from } as never);
     expect(git({ table: 'git_providers', key: 'lab' })).toEqual(['repo_host', 'issue_sources']);
     expect(git({ table: 'builtin', key: 'builtin' })).toEqual(['repo_host', 'issue_sources']);
-    expect(git(null)).toEqual(['issue_sources']);
-    // A Forgejo that only hosts repos has no switch at all.
-    expect(card({ name: 'forgejo', kinds: ['git'], enabled: true, migrated_from: null }, {})).toBe('');
+    // A Forgejo or Bitbucket has no record and hosts them itself (VM-3178).
+    expect(git(null)).toEqual(['repo_host', 'issue_sources']);
+    expect(git({ table: 'config', key: 'x' })).toEqual(['issue_sources']);
   });
 
   it('a single role takes the name or is unset; a list role adds or drops it', () => {

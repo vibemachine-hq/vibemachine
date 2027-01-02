@@ -7462,6 +7462,10 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     its provider (`Project.git_provider`; projects from before are pinned to the provider of then) and keeps it when
     the default changes: repo creation, protection, scoped run tokens, merges, mirrors, memory export and MCP filters
     resolve the provider per project. The built-in hosting is served whenever the master has a data dir.
+    Git integrations without a record (Forgejo, Bitbucket) are equal to them (VM-3178): projects and repos name them by
+    the integration's name, `GET /git/providers` lists them with `integration` (changed through `/integrations`), and
+    the global role `repo_host` naming one makes it the default. One that is off hosts nothing: no other provider's
+    credential goes to its repos.
     Moving a project (task VM-1355): the owner pushes its repos to the new provider and points their remotes there,
     then `POST /projects/:id/git-provider` switches `git_provider` (refused while a repo the old provider still hosts
     is not on the new one); repos the new provider hosts get its access when the owner set their remote
@@ -9332,9 +9336,9 @@ rows (at start and after writes through the old paths; a value is re-applied onl
 integration writes on legacy-backed rows go **through** to the account / git provider; the global `repo_host` role set
 by the owner goes back to the default provider. Clearing that role (or reverting to a config version without it) sets the
 default this master started with (`VIBEM_GIT_PROVIDER`, normally `builtin`) and the role names it again; no git server
-(`none`) is chosen only on the git providers themselves or in setup, and stays (VM-3100). New projects get a git provider, so the
-global role takes only the built-in server and git provider rows; another git integration (Forgejo, Bitbucket) is
-refused, its card offers no such switch, and a role stored earlier names the unchanged default again (VM-3101). Settings v2 moved the notification channels' settings (VM-1693) and the
+(`none`) is chosen only on the git providers themselves or in setup, and stays (VM-3100). A git
+integration without a provider record (Forgejo, Bitbucket) named by the role is the default itself (VM-3178); one limited
+to some projects is refused. Settings v2 moved the notification channels' settings (VM-1693) and the
 registry setting (VM-1695) onto their rows: data migrations `VM-1693-notify-channels` and `VM-1695-registry` read the raw
 stored layers once, put the values on the rows (and the registry role on each layer that set `registry.*`), detach the
 mirrored rows (`migrated_from` cleared: the mirror derives no such rows any more) and the config sweep then drops the

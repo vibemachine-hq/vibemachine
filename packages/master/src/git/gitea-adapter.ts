@@ -114,6 +114,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
   connect(conn: GiteaConnection): GitProvider {
     return new GiteaProvider({
       ...conn,
+      label: this.label,
       ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
       ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
     });

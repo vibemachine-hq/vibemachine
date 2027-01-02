@@ -106,7 +106,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     const caps = provider.capabilities;
     const poll = pollMinutes();
     return {
-      kind: provider.name,
+      kind: git.providers?.defaultKind() ?? provider.name,
       ok: status.ok,
       url: status.url ? maskUrlSecrets(status.url) : null,
       owner: status.owner ?? null,
@@ -118,7 +118,7 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
         pull_requests: caps.pullRequests,
         branch_protection: caps.branchProtection ?? false,
         merge: caps.merge ?? false,
-        push_events: pushEvents(provider.name),
+        push_events: pushEvents(git.providers?.defaultKind() ?? provider.name),
       },
       ...(status.mode ? { mode: status.mode } : {}),
       ...(status.mode || status.degraded?.length ? { degraded: status.degraded ?? [] } : {}),

@@ -166,6 +166,16 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
       return project;
     },
 
+    /** Every project on this git provider or integration, trashed and internal ones too. */
+    onGitProvider(name: string): ProjectRecord[] {
+      return db.select().from(projects).where(eq(projects.git_provider, name)).all().map(toRecord);
+    },
+
+    /** The git integration was renamed (VM-3178): its projects follow. */
+    renameGitProvider(from: string, to: string): void {
+      db.update(projects).set({ git_provider: to }).where(eq(projects.git_provider, from)).run();
+    },
+
     /** The deletion record of a trashed project (task 452). */
     deletion(id: string): ProjectDeletionRecord | null {
       return db.select({ d: projects.deletion }).from(projects).where(eq(projects.id, id)).get()?.d ?? null;

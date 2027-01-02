@@ -34,6 +34,11 @@ export interface RouteDef {
    */
   destructive?: true | ((input: { body: unknown; query: unknown }) => boolean);
   /**
+   * Who may call it with `dry_run: true` in the body, when that is more than `scopes` (VM-3178): such a call changes
+   * nothing, so these scopes alone decide, not the capability of the real call.
+   */
+  dryRunScopes?: readonly RouteScope[];
+  /**
    * The response carries a secret (a token, a join or bootstrap line with one; task VM-325). Its body is never stored
    * for `Idempotency-Key` replays: a replay of the same key answers 409 `idempotent_secret` (create a new one; revoke
    * the extra if the first one arrived after all). A guard test checks that every POST route returning a secret field
